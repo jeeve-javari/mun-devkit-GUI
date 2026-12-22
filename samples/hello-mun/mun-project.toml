@@ -11,7 +11,6 @@ id = "mun.hello"
 title = "MUN Hello"
 version = "0.1.0"
 profile = "linux-arm64-gl-v0"
-size_mib = 64
 accent = "#E39A63"
 background = "#16202B"
 
@@ -23,3 +22,10 @@ content = "build/content"
 # hardening property is an error. A project whose entry is an engine's own
 # program says "report" (the default) and is told, not stopped.
 hardening = "required"
+
+# The game's own menu: options on its pre-screen besides Play, in this
+# order, each starting the game with MUN_MENU_ENTRY set to its ID (MUN OS's
+# docs/game-cards.md, "The game's menu"). Take the # off to offer one:
+# [menu.gallery]
+# label = "Gallery"
+# icon = "gallery"             # optional: achievements, gallery or settings

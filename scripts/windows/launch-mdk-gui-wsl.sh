@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright 2026 Iván Moreno Mendoza
 # SPDX-License-Identifier: Apache-2.0
-# Starts the MUN Devkit GUI from inside WSL. Called by Launch-MdkGui.bat.
+# Starts unofficial mun-devkit-GUI from inside WSL. Called by Launch-MdkGui.bat.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -22,7 +22,7 @@ say() {
   echo "$*" | tee -a "$LOG"
 }
 
-say "MUN Devkit launch log: $LOG"
+say "mun-devkit-GUI launch log: $LOG"
 say "Repo: $ROOT"
 say ""
 
@@ -56,7 +56,7 @@ if ! python3 -c 'import tkinter' 2>/dev/null; then
     say "Could not install automatically (this window cannot ask for your Linux password)."
     say "Open the Ubuntu app and run:"
     say "  sudo apt update && sudo apt install -y python3 python3-tk"
-    say "Then double-click MUN Devkit again."
+    say "Then double-click mun-devkit-GUI again."
     exit 2
   fi
   if ! python3 -c 'import tkinter' 2>/dev/null; then

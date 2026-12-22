@@ -1,13 +1,13 @@
 # Copyright 2026 Iván Moreno Mendoza
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run `mdk` for the GUI: find the tree, start a command, stream its output."""
+"""Run `mdk` (and a few sibling tools) for the GUI: find the tree, start a command, stream its output."""
 
 from __future__ import annotations
 
 import os
 import queue
-import subprocess  # nosec B404: starts only the local mdk entry point with fixed argv lists
+import subprocess  # nosec B404: starts the local mdk entry point and named helper scripts with fixed argv lists
 import sys
 import threading
 from dataclasses import dataclass
@@ -21,7 +21,7 @@ def find_root(start: Optional[Path] = None) -> Path:
     for candidate in (here, *here.parents):
         if (candidate / "mdk").is_file() and (candidate / "tools" / "mdk").is_dir():
             return candidate
-    raise FileNotFoundError("Could not find the MUN Devkit root (mdk and tools/mdk).")
+    raise FileNotFoundError("Could not find the mun-devkit-GUI root (mdk and tools/mdk).")
 
 
 def python_for_mdk() -> str:
@@ -54,9 +54,13 @@ class CommandRunner:
 
     def run(self, args: Sequence[str], cwd: Optional[Path] = None,
             env: Optional[dict] = None) -> None:
+        self.run_argv([python_for_mdk(), str(self.root / "mdk"), *args], cwd=cwd, env=env)
+
+    def run_argv(self, command: Sequence[str], cwd: Optional[Path] = None,
+                 env: Optional[dict] = None) -> None:
         if self.busy:
             raise RuntimeError("Another command is still running.")
-        command = [python_for_mdk(), str(self.root / "mdk"), *args]
+        argv = [str(part) for part in command]
         work = str(cwd or self.root)
         merged = os.environ.copy()
         if env:
@@ -67,8 +71,8 @@ class CommandRunner:
         def worker() -> None:
             cancelled = False
             try:
-                proc = subprocess.Popen(  # nosec B603: argv list, no shell; only local mdk
-                    command,
+                proc = subprocess.Popen(  # nosec B603: argv list, no shell; GUI-chosen helper
+                    argv,
                     cwd=work,
                     env=merged,
                     stdout=subprocess.PIPE,
@@ -77,15 +81,15 @@ class CommandRunner:
                     bufsize=1,
                 )
             except OSError as exc:
-                self.on_line(f"Could not start mdk: {exc}")
-                self.on_done(RunResult(command=command, returncode=127))
+                self.on_line(f"Could not start {argv[0]}: {exc}")
+                self.on_done(RunResult(command=list(argv), returncode=127))
                 return
             with self._lock:
                 self._proc = proc
             out = proc.stdout
             if out is None:
-                self.on_line("Could not read mdk output.")
-                self.on_done(RunResult(command=command, returncode=proc.wait() or 1))
+                self.on_line("Could not read command output.")
+                self.on_done(RunResult(command=list(argv), returncode=proc.wait() or 1))
                 return
             try:
                 for line in out:
@@ -98,7 +102,7 @@ class CommandRunner:
             finally:
                 with self._lock:
                     self._proc = None
-            self.on_done(RunResult(command=command, returncode=returncode or 0, cancelled=cancelled))
+            self.on_done(RunResult(command=list(argv), returncode=returncode or 0, cancelled=cancelled))
 
         threading.Thread(target=worker, name="mdk-gui-runner", daemon=True).start()
 

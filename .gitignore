@@ -1,4 +1,5 @@
 build/
+build-host/
 .local/
 __pycache__/
 *.pyc

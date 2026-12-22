@@ -1,0 +1,119 @@
+Wayland: wake the events thread through a pipe when the display closes.
+
+WaylandThread::destroy() sent a roundtrip to unblock the thread that polls
+the display. The closing thread can read the reply itself, and the polling
+thread then stays in poll() with no timeout while destroy() waits for it:
+the process never exits. A pipe in the poll set wakes it for certain.
+
+Follows the change proposed upstream in godotengine/godot#123946 (issue
+#123059), not merged when this was written. Drop this file once the engine
+version in use carries the fix.
+
+--- a/platform/linuxbsd/wayland/wayland_thread.h	2026-12-12 22:19:08
++++ b/platform/linuxbsd/wayland/wayland_thread.h	2026-12-12 22:19:08
+@@ -658,6 +658,7 @@
+ 		Mutex mutex;
+
+ 		struct wl_display *wl_display = nullptr;
++		int wakeup_fd = -1;
+ 	};
+
+ 	// FIXME: Is this the right thing to do?
+@@ -665,6 +666,7 @@
+
+ 	Thread events_thread;
+ 	ThreadData thread_data;
++	int wakeup_pipe[2] = { -1, -1 };
+
+ 	HashMap<DisplayServerEnums::WindowID, WindowState> windows;
+
+--- a/platform/linuxbsd/wayland/wayland_thread.cpp	2026-12-12 22:19:08
++++ b/platform/linuxbsd/wayland/wayland_thread.cpp	2026-12-12 22:19:08
+@@ -50,6 +50,9 @@
+ #include <fcntl.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
++
++#include <cerrno>
++#include <cstring>
+
+ // Fix the wl_array_for_each macro to work with C++. This is based on the
+ // original from `wayland-util.h` in the Wayland client library.
+@@ -3818,9 +3821,10 @@
+ 	ERR_FAIL_NULL(data);
+ 	ERR_FAIL_NULL(data->wl_display);
+
+-	struct pollfd poll_fd = {};
+-	poll_fd.fd = wl_display_get_fd(data->wl_display);
+-	poll_fd.events = POLLIN;
++	struct pollfd poll_fds[2] = {
++		{ wl_display_get_fd(data->wl_display), POLLIN, 0 },
++		{ data->wakeup_fd, POLLIN, 0 },
++	};
+
+ 	while (true) {
+ 		// Empty the event queue while it's full.
+@@ -3850,15 +3854,21 @@
+
+ 		wl_display_flush(data->wl_display);
+
+-		// Wait for the event file descriptor to have new data.
+-		poll(&poll_fd, 1, -1);
++		// Wait for the event file descriptor to have new data, or for destroy() to
++		// wake this thread up.
++		poll(poll_fds, 2, -1);
+
++		if (poll_fds[1].revents & POLLIN) {
++			uint8_t wake_up = 0;
++			[[maybe_unused]] ssize_t result = read(data->wakeup_fd, &wake_up, sizeof(wake_up));
++		}
++
+ 		if (data->thread_done.is_set()) {
+ 			wl_display_cancel_read(data->wl_display);
+ 			break;
+ 		}
+
+-		if (poll_fd.revents | POLLIN) {
++		if (poll_fds[0].revents & POLLIN) {
+ 			// Load the queues with fresh new data.
+ 			wl_display_read_events(data->wl_display);
+ 		} else {
+@@ -5679,6 +5689,13 @@
+ 	// Update the cursor.
+ 	cursor_set_shape(DisplayServerEnums::CURSOR_ARROW);
+
++	// The pipe destroy() writes to, so that the events thread always wakes up to
++	// see that it is done.
++	if (pipe2(wakeup_pipe, O_NONBLOCK) == -1) {
++		ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Can't create the Wayland events thread wakeup pipe: %s", strerror(errno)));
++	}
++	thread_data.wakeup_fd = wakeup_pipe[0];
++
+ 	events_thread.start(_poll_events_thread, &thread_data);
+
+ 	initialized = true;
+@@ -6279,11 +6296,21 @@
+ 	if (wl_display && events_thread.is_started()) {
+ 		thread_data.thread_done.set();
+
+-		// By sending a roundtrip message we're unblocking the polling thread so that
+-		// it can realize that it's done and also handle every event that's left.
+-		wl_display_roundtrip(wl_display);
++		// A roundtrip does not always wake the polling thread: this thread can read
++		// the reply itself, and the other then waits for ever.
++		if (wakeup_pipe[1] != -1) {
++			uint8_t wake_up = 1;
++			[[maybe_unused]] ssize_t result = write(wakeup_pipe[1], &wake_up, sizeof(wake_up));
++		}
+
+ 		events_thread.wait_to_finish();
++
++		for (int &end : wakeup_pipe) {
++			if (end != -1) {
++				close(end);
++				end = -1;
++			}
++		}
+ 	}
+
+ 	if (!windows.is_empty()) {

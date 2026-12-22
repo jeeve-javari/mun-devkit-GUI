@@ -1,5 +1,6 @@
 ﻿# Copyright 2026 Iván Moreno Mendoza
 # SPDX-License-Identifier: Apache-2.0
+# Optional helper for one Godot 3 game. Not part of general first-run setup.
 # Run from mun-devkit-GUI: prepares the Tails Godot project for Devkit sim.
 # Prefer Prepare-TailsMun.bat (bypasses execution policy).
 $ErrorActionPreference = "Stop"

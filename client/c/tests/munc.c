@@ -34,7 +34,8 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "facts") == 0) {
         static const char *names[] = {"card_id", "content_version", "session", "runtime_profile",
-                                      "content_dir", "display_mode", "save_file", "save_socket"};
+                                      "content_dir", "display_mode", "save_file", "save_socket",
+                                      "menu_entry"};
         printf("in_session=%d\n", mun_in_session(session));
         for (int i = 0; i < MUN_FACT_COUNT_; i++) {
             const char *value = mun_get(session, (mun_fact)i);

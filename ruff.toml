@@ -1,0 +1,11 @@
+# Copyright 2026 Iván Moreno Mendoza
+# SPDX-License-Identifier: Apache-2.0
+# mdk runs on the Python a computer already has: 3.9 at the oldest. The lint
+# rules are the ones that find defects (syntax, names, mutable defaults,
+# closures over loop variables, exec, eval, a shell). Formatting is checked
+# module by module, as each is brought to it (QUALITY_MODULES in the Makefile).
+target-version = "py39"
+line-length = 120
+
+[lint]
+select = ["E9", "F", "B006", "B023", "S102", "S307", "S602"]

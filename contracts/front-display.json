@@ -1,0 +1,11 @@
+{
+  "_comment": "The front display as a game meets it (docs/front-display.md in MUN OS). Experimental there: this may change with it.",
+  "api": "mun-display/1",
+  "state": "experimental",
+  "width": 256,
+  "height": 64,
+  "levels": 16,
+  "frames_per_second": 30,
+  "expiry_max_ms": 600000,
+  "variable": "MUN_DISPLAY_SOCKET"
+}

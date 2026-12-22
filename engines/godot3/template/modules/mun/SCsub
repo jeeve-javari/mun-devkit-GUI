@@ -1,0 +1,10 @@
+# Copyright 2026 Iván Moreno Mendoza
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# Read by the engine's build tool, which provides Import and the two
+# environments.
+
+Import("env")
+Import("env_modules")
+
+env_mun = env_modules.Clone()
+env_mun.add_source_files(env.modules_sources, "*.cpp")

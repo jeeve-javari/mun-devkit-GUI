@@ -1,0 +1,24 @@
+# Copyright 2026 Iván Moreno Mendoza
+# SPDX-License-Identifier: MIT-0
+# MUN Panel Lock: a lock to pick on the console's front display.
+# `mdk build`, `mdk check`, `mdk pack` and `mdk sim` read this file.
+
+[project]
+name = "panel-lock"
+
+[card]
+id = "mun.panellock"
+title = "MUN Panel Lock"
+version = "0.1.0"
+profile = "linux-arm64-gl-v0"
+
+[build]
+run = "make"
+entry = "build/panel-lock"
+hardening = "required"
+
+# The game uses the front display (experimental; MUN OS v0.1.0-dev.6 on).
+# The table is part of the game's edition: with and without it are two
+# editions of the same version.
+[front_display]
+api = "mun-display/1"

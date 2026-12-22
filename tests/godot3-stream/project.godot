@@ -1,0 +1,14 @@
+; Copyright 2026 Iván Moreno Mendoza
+; SPDX-License-Identifier: Apache-2.0
+; A test's project: it drives the engine module's UNIX-socket stream.
+
+config_version=4
+
+[application]
+
+config/name="MUN stream probe"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+quality/driver/driver_name="GLES2"

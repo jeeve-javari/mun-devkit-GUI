@@ -14,6 +14,8 @@ page changes, this fails until someone has read both and set the new value.
 import hashlib
 import json
 import re
+import subprocess  # nosec B404: runs this repository's mdk for its help
+import sys
 import unittest
 
 from support import ROOT
@@ -102,6 +104,31 @@ class Translations(unittest.TestCase):
             translated_blocks, translated_spans = code((ROOT / translation).read_text(encoding="utf-8"))
             self.assertEqual(translated_blocks, blocks, translation)
             self.assertEqual(sorted(spans - translated_spans), [], translation)
+
+
+class ErrorCodes(unittest.TestCase):
+    def test_the_page_lists_every_code_mdk_can_say_and_no_other(self):
+        said = set()
+        for path in sorted((ROOT / "tools" / "mdk" / "mdk").glob("*.py")):
+            said |= set(re.findall(r"\b[EW]-[A-Z]+(?:-[A-Z]+)*\b", path.read_text(encoding="utf-8")))
+        listed = set(re.findall(r"`([EW]-[A-Z-]+)`", (ROOT / "docs" / "errors.md").read_text(encoding="utf-8")))
+        self.assertEqual(sorted(said - listed), [], "codes mdk can say that docs/errors.md does not list")
+        self.assertEqual(sorted(listed - said), [], "codes docs/errors.md lists that mdk never says")
+
+
+class ExitStatuses(unittest.TestCase):
+    """How `mdk sim` ends is said in two places a person reads: they name the same statuses."""
+
+    def test_the_command_s_help_and_the_page_name_the_same_statuses(self):
+        done = subprocess.run(  # nosec B603: this Python and this repository's mdk, no shell, fixed arguments
+            [sys.executable, str(ROOT / "mdk"), "sim", "--help"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        help_says = " ".join(done.stdout.split("exit status:")[1].split())
+        in_help = set(re.findall(r"(?:^|; )(\d|128 \+ N) ", help_says))
+        page = (ROOT / "docs" / "errors.md").read_text(encoding="utf-8").split("## How `mdk sim` ends")[1]
+        in_page = set(re.findall(r"^\| (\d|128 \+ N) \|", page, re.MULTILINE))
+        self.assertEqual(in_help, in_page)
+        self.assertGreaterEqual(len(in_page), 4)  # success, not run, the game's failure, the simulator's
 
 
 if __name__ == "__main__":

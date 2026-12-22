@@ -1,15 +1,15 @@
 @echo off
 REM Copyright 2026 Iván Moreno Mendoza
 REM SPDX-License-Identifier: Apache-2.0
-REM Opens the MUN Devkit GUI window via WSL (WSLg on Windows 11).
+REM Opens the unofficial mun-devkit-GUI window via WSL (WSLg on Windows 11).
 setlocal EnableExtensions
-title MUN Devkit
+title mun-devkit-GUI
 set "REPO=%~dp0..\.."
 for %%I in ("%REPO%") do set "REPO=%%~fI"
 set "LOG=%TEMP%\mun-devkit-launch.log"
 
 echo.
-echo  MUN Devkit
+echo  mun-devkit-GUI (unofficial)
 echo  Starting the GUI window...
 echo  If this closes instantly, re-open from a PowerShell window so you can read the error:
 echo    cd /d "%REPO%"

@@ -39,7 +39,7 @@ class UpdateStatus:
 def _run_git(repo: Path, args: Sequence[str], *, timeout: int = 120) -> str:
     command = ["git", "-C", str(repo), *args]
     try:
-        done = subprocess.run(  # nosec B603, B607: no shell; git from PATH, fixed argv on this repo
+        done = subprocess.run(  # nosec B603: no shell; git from PATH, fixed argv on this repo
             command,
             capture_output=True,
             text=True,

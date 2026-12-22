@@ -1,0 +1,19 @@
+; Copyright 2026 Iván Moreno Mendoza
+; SPDX-License-Identifier: Apache-2.0
+; A test's project: a wait that runs across the moment the engine's 32-bit
+; count of milliseconds starts again.
+
+config_version=4
+
+[application]
+
+config/name="MUN clock probe"
+run/main_scene="res://main.tscn"
+
+[autoload]
+
+Mun="*res://addons/mun/mun.gd"
+
+[rendering]
+
+quality/driver/driver_name="GLES2"
