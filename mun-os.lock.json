@@ -1,12 +1,13 @@
 {
   "_comment": "The MUN OS revision this devkit's tools were checked against. mdk reports the revision it actually finds and says when it differs; set MDK_STRICT_PIN=1 to make a difference an error.",
   "repository": "https://github.com/Play-MUN/mun-os",
-  "release": "v0.1.0-dev.5",
-  "commit": "fa5344bee486615b9c0cf909446b796c7382a4e0",
+  "release": "v0.1.0-dev.6 development revision",
+  "commit": "75ec2bda0a1f3abb9eafc045574073772f081dde",
   "trees": {
-    "tools/mun-card": "b17f26bb2e80b123d35b52f30a5c666414d1b3e7"
+    "tools/mun-card": "357755cf9983d50ec37c3d503f9c47434dd29de0"
   },
   "files_sha256": {
-    "services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages": "b2c47697003a94ec1d26c7802bfb4af60a9c75625b047d87c6ae460413666f52"
+    "services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages": "4b3673611aace4973d057d30cdb32643e353eb734390cd601c4817f8342513db",
+    "services/mun-launchd/launchd.py": "97fc3a5a03ae28e369004fc970f19ddbd174d9f65bd1b09bca99278e7a352e70"
   }
 }

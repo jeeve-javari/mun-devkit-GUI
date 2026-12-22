@@ -42,10 +42,10 @@ jobs:
           files: ${{ env.ASSET }}
           generate_release_notes: true
           body: |
-            Downloadable package of the full MUN Devkit with the friendly GUI.
+            Downloadable package of unofficial mun-devkit-GUI (SDK tree plus the desktop window).
 
             - Unzip, then on macOS/Linux run `./mdk-gui` (needs Python 3.9+ and Tk).
-            - On Windows (ARM or x86): run `scripts/windows/Install-MdkGui.ps1`, install Docker Desktop with WSL 2, then `Launch-MdkGui.bat` or `./mdk-gui` inside WSL.
-            - Complete **Setup** in the GUI once (`doctor` → `os fetch` → `env build`).
+            - On Windows (ARM or x86): run `scripts/windows/Install-MdkGui.ps1`, install Docker Desktop with WSL 2, then `mun-devkit-GUI.bat` or `./mdk-gui` inside WSL.
+            - Complete **Setup** in the GUI once (`doctor` → `os fetch` → `env build` → `mun get`). Play also needs QEMU.
 
-            See `docs/gui.md`. Building for the console still needs a `linux/arm64` container runtime.
+            See `docs/gui.md`. This is not an official Play MUN product. Building for the console still needs a `linux/arm64` container runtime.

@@ -1,0 +1,25 @@
+# Copyright 2026 Iván Moreno Mendoza
+# SPDX-License-Identifier: Apache-2.0
+# The engine build the Godot 3 adapter is checked with: a release of FRT, the
+# Godot 3 platform for single-board computers (https://github.com/efornara/frt).
+# This is the only file that names it: fetch.sh and the tests read these lines.
+# To move to another build, change them, run fetch.sh and then the tests.
+#
+#   frt             the FRT release
+#   godot           the engine version that build reports
+#   base            where FRT's releases are downloaded from
+#   sha512_release  of frt_<frt>_arm64_release.xz, the stock build
+#   sha512_debug    of frt_<frt>_arm64_debug.xz, which reports script errors
+#
+# The sources that release was built from, for the MUN build of the engine
+# (template/build.sh): FRT's branch of Godot 3 and FRT itself, each as the
+# archive of one commit, with the archive's SHA-512.
+frt=3.6.3-1-trixie
+godot=3.6.3-stable
+base=https://github.com/efornara/frt/releases/download
+sha512_release=bcf44a4f1fdd7f46dfe0744e061edcb068b3515fa337f2724f395aeeffdf00c8ced5ba561b1e7d00dc2c820b192bdb302a7c51d8408cf871850d809041df41a5
+sha512_debug=ec23837ef6c86bbc50186341f8847543196269ef0c8f9c9efe6ddbb2740d8d1003f600bf1e24be179eef68d46d89af70c8fb2e59cccc0c6fe1a9baadd5872e40
+godot_source=https://github.com/efornara/godot3/archive/e6522ac5aa6fb6f2c974ac0aa599e47e5e3f4b65.tar.gz
+sha512_godot_source=c313f185adc5356ad533a36080e0ec3e1b96260a058cd57225a3740aab173198a8d7ea734b0709fa6226843ba121cb702590a6caaa99dc7d446d088a9f453953
+frt_source=https://github.com/efornara/frt/archive/01e53178e8aabd515bf327b27f847e3bb8b15251.tar.gz
+sha512_frt_source=2a1328f902731601478908c72b74195cc1f9ecb0e42f99026e13893647c204b53ae64db780c11b5e0e0ed2baadbfbf7d6c653798a6bce0314af2b57438f169f2

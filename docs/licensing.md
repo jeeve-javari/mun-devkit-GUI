@@ -6,7 +6,7 @@ MUN™ as Play MUN. It is licensed in three parts, by where each part ends up.
 | Part | Where it ends up | Licence |
 | --- | --- | --- |
 | The tools: `mdk`, the session simulator, the build environment, the tests, `contracts/`, the documentation. Everything not named in the next two rows | On the developer's computer | [Apache License 2.0](../LICENSE) (`Apache-2.0`) |
-| The client a game compiles in: `client/c/mun.h` and `client/c/mun.c` | Inside the game, compiled | Apache License 2.0 with the LLVM Exceptions (`Apache-2.0 WITH LLVM-exception`): [the licence](../LICENSES/Apache-2.0.txt) and [the exception](../LICENSES/LLVM-exception.txt) |
+| What is compiled into a game: the client, `client/c/mun.h` and `client/c/mun.c`, with the front display's `client/c/mun_display.h` and `client/c/mun_display.c`, and the modules of the MUN builds of the Godot engines, `engines/godot3/template/modules/` and `engines/godot/template/modules/` | Inside the game, compiled | Apache License 2.0 with the LLVM Exceptions (`Apache-2.0 WITH LLVM-exception`): [the licence](../LICENSES/Apache-2.0.txt) and [the exception](../LICENSES/LLVM-exception.txt) |
 | What a developer copies and makes their own: `samples/`, an engine's `addons/`, and everything `mdk new` puts in a new project | In the game's own source | [MIT No Attribution](../LICENSES/MIT-0.txt) (`MIT-0`) |
 
 Every file that can carry a comment names its licence in its first lines
@@ -16,10 +16,13 @@ checks both.
 
 ## What that means for a game
 
-- **The compiled client asks nothing of the game.** The Apache License asks
-  whoever redistributes a work to carry the licence and its notices. The
-  exception lifts that for the client as it is compiled into a game: the
-  game ships without them. A copy of the client's source keeps its header.
+- **What is compiled into a game asks nothing of it.** The Apache License
+  asks whoever redistributes a work to carry the licence and its notices.
+  The exception lifts that for the client and for the engine module as they
+  are compiled into a game: the game ships without them. A copy of their
+  source keeps its header. The engine itself is not this project's work: a
+  game that ships it includes the engine's own licence texts
+  ([third parties](third-party.md)).
 - **Samples, the starter project and the engine add-ons are yours to use
   as you like**: change them, ship them, sell what you make with them, with
   no attribution and nothing to include.
@@ -32,13 +35,14 @@ checks both.
 
 All of it comes without warranty, as each licence says.
 
-## Making a game and publishing it on a MUN Disk are two things
+## Making a game and publishing it as an official MUN release are two things
 
 - **The devkit is free.** Anyone may make, test and distribute their games
   with it, at no charge.
-- **An official MUN Disk is a service.** Its signing, its manufacture and
-  its physical edition go with a publishing agreement of their own with
-  Play MUN. These licences neither grant that nor say what its terms are.
+- **An official MUN release is a service.** Its signing, and a physical
+  edition when there is one, go with a publishing agreement of their own
+  with Play MUN. These licences neither grant that nor say what its terms
+  are.
 
 The MUN and Play MUN names and logos are not licensed by any of the three
 licences; their terms are in [NAME-AND-LOGO.txt](../NAME-AND-LOGO.txt).

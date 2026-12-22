@@ -1,0 +1,15 @@
+# Copyright 2026 Iván Moreno Mendoza
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# Read by the engine's build tool, which provides Import and the two
+# environments.
+
+Import("env")
+Import("env_modules")
+
+env_mun = env_modules.Clone()
+env_mun.add_source_files(env.modules_sources, "*.cpp")
+# The devkit's C client of the front display (client/c), copied into
+# client/ by the build: compiled as it is, as C.
+env_mun.add_source_files(env.modules_sources, "client/mun_display.c")
+# mun.c for the names of its statuses: what scripts are answered with.
+env_mun.add_source_files(env.modules_sources, "client/mun.c")

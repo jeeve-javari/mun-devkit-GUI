@@ -62,6 +62,7 @@ class GuiRunner(unittest.TestCase):
 
     def test_gui_entry_points_exist(self):
         self.assertTrue((ROOT / "mdk-gui").is_file())
+        self.assertTrue((ROOT / "mun-devkit-GUI.bat").is_file())
         self.assertTrue((ROOT / "MUN Devkit.bat").is_file())
         self.assertTrue((ROOT / "tools" / "gui" / "app.py").is_file())
         self.assertTrue((ROOT / "docs" / "gui.md").is_file())
@@ -107,14 +108,50 @@ class GuiPlay(unittest.TestCase):
             build = root / "build"
             build.mkdir()
             (build / "other.img").write_bytes(b"a")
-            wanted = build / "tails.img"
+            wanted = build / "tails.mun"
             wanted.write_bytes(b"b")
             self.assertEqual(find_packed_image(root, "tails"), wanted)
+
+    def test_find_packed_image_falls_back_to_img(self):
+        import tempfile
+        from pathlib import Path
+        from play import find_packed_image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build"
+            build.mkdir()
+            wanted = build / "game.img"
+            wanted.write_bytes(b"z")
+            self.assertEqual(find_packed_image(root, "game"), wanted)
+
+    def test_install_card_copies_mun_as_img(self):
+        import tempfile
+        from pathlib import Path
+        from play import install_card_image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mun_os = root / "mun-os"
+            mun_os.mkdir()
+            (mun_os / "mun").write_text("#!/bin/sh\n", encoding="utf-8")
+            packed = root / "game.mun"
+            packed.write_bytes(b"card")
+            dest = install_card_image(packed, mun_os, "starwell")
+            self.assertEqual(dest.name, "starwell.img")
+            self.assertEqual(dest.read_bytes(), b"card")
+
+    def test_get_release_url_uses_lock_tag(self):
+        from play import get_release_url
+
+        url = get_release_url(ROOT)
+        self.assertIn("v0.1.0-dev.6", url)
+        self.assertTrue(url.endswith("/release.json"))
 
 
 class GuiUpdate(unittest.TestCase):
     def test_check_and_ff_pull(self):
-        import subprocess
+        import subprocess  # nosec B404: runs git in a temporary test repo
         import tempfile
         from pathlib import Path
 
@@ -128,10 +165,10 @@ class GuiUpdate(unittest.TestCase):
         work = tmp / "work"
         clone = tmp / "clone"
         bare.mkdir()
-        subprocess.run(  # nosec B603, B607
+        subprocess.run(  # nosec B603, B607: no shell; git from PATH on this temp repo
             ["git", "init", "--bare", str(bare)], check=True, env=env,
             capture_output=True)
-        subprocess.run(  # nosec B603, B607
+        subprocess.run(  # nosec B603, B607: no shell; git from PATH on this temp repo
             ["git", "clone", str(bare), str(work)], check=True, env=env,
             capture_output=True)
         (work / "README").write_text("one\n", encoding="utf-8")
@@ -141,8 +178,8 @@ class GuiUpdate(unittest.TestCase):
             ["git", "-C", str(work), "branch", "-M", "main"],
             ["git", "-C", str(work), "push", "-u", "origin", "main"],
         ):
-            subprocess.run(cmd, check=True, env=env, capture_output=True)  # nosec B603
-        subprocess.run(  # nosec B603, B607
+            subprocess.run(cmd, check=True, env=env, capture_output=True)  # nosec B603: no shell; git in a temp repo
+        subprocess.run(  # nosec B603, B607: no shell; git from PATH on this temp repo
             ["git", "clone", str(bare), str(clone)], check=True, env=env,
             capture_output=True)
 
@@ -156,7 +193,7 @@ class GuiUpdate(unittest.TestCase):
             ["git", "-C", str(work), "commit", "-m", "two"],
             ["git", "-C", str(work), "push"],
         ):
-            subprocess.run(cmd, check=True, env=env, capture_output=True)  # nosec B603
+            subprocess.run(cmd, check=True, env=env, capture_output=True)  # nosec B603: no shell; git in a temp repo
 
         status = check_for_updates(clone, fetch=True)
         self.assertEqual(status.behind, 1)
@@ -187,11 +224,14 @@ class GuiEngines(unittest.TestCase):
         from engines import LANES, get_lane, lane_from_combo, summary_rows
 
         ids = {lane.id for lane in LANES}
-        self.assertTrue({"native", "godot35", "godot47", "unity", "unreal", "other"} <= ids)
+        self.assertTrue({"native", "godot3", "godot4", "unity", "unreal", "other"} <= ids)
         self.assertEqual(get_lane("unity").status, "planned")
-        self.assertEqual(get_lane("godot35").status, "ready")
+        self.assertEqual(get_lane("godot3").status, "ready")
+        self.assertEqual(get_lane("godot35").id, "godot3")
         self.assertEqual(get_lane("native").action, "mdk_new")
-        self.assertEqual(get_lane("godot35").action, "copy_sample")
+        self.assertEqual(get_lane("godot3").action, "mdk_new")
+        self.assertEqual(get_lane("godot3").mdk_engine, "godot3")
+        self.assertEqual(get_lane("godot4").status, "partial")
         self.assertEqual(get_lane("godot36").action, "guide")
         picked = lane_from_combo(get_lane("unreal").combo_label)
         self.assertEqual(picked.id, "unreal")
@@ -209,13 +249,14 @@ class GuiEngines(unittest.TestCase):
             copy_sample_project(
                 ROOT, "samples/hello-mun-godot3", dest,
                 title="Probe", name="probe")
-            self.assertTrue((dest / "project.godot").is_file())
-            self.assertTrue((dest / "addons" / "mun" / "mun.gd").is_file())
+            self.assertTrue((dest / "game" / "project.godot").is_file())
+            self.assertTrue((dest / "game" / "addons" / "mun" / "mun.gd").is_file())
             self.assertTrue((dest / "mun-project.toml").is_file())
             self.assertFalse((dest / "build").exists())
-            self.assertEqual(detect_lane(dest), "godot35")
+            self.assertEqual(detect_lane(dest), "godot3")
             self.assertEqual(detect_lane(ROOT / "samples" / "hello-mun"), "native")
-            self.assertEqual(detect_lane(ROOT / "samples" / "hello-mun-godot"), "godot47")
+            self.assertEqual(detect_lane(ROOT / "samples" / "hello-mun-godot"), "godot4")
+            self.assertEqual(detect_lane(ROOT / "samples" / "hello-mun-godot3"), "godot3")
 
 
 class GuiState(unittest.TestCase):

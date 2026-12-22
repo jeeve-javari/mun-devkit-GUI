@@ -1,10 +1,12 @@
-# Interfaz gráfica amigable
+# mun-devkit-GUI
 
 [English](gui.md) · **Español**
 
-Una interfaz de escritorio para la misma herramienta de anfitrión que describe
-el README. Cada botón ejecuta `mdk` con los mismos argumentos que escribirías;
-el panel de registro muestra la misma salida. No sustituye a la CLI: la envuelve.
+Esta es la interfaz de escritorio no oficial para el
+[mun-devkit de Play MUN](https://github.com/Play-MUN/mun-devkit). No es un
+producto oficial de Play MUN. Los botones ejecutan `mdk` (y, para Play,
+`mun`) con los mismos argumentos que escribirías; el panel de registro
+muestra esa salida.
 
 ```sh
 ./mdk-gui
@@ -15,75 +17,100 @@ el panel de registro muestra la misma salida. No sustituye a la CLI: la envuelve
 Necesita una pantalla (una sesión de escritorio normal, o WSLg en Windows 11).
 Python 3.9 o posterior con Tk (`python3-tk` en Debian/Ubuntu).
 
+Las preguntas del SDK siguen en
+[Play-MUN/mun-devkit](https://github.com/Play-MUN/mun-devkit). Este fork
+sigue la rama `dev` de ese proyecto para la herramienta de anfitrión, las
+pistas de Godot y los ejemplos.
+
+## Primera ejecución
+
+En un ordenador que nunca ha compilado un juego de MUN:
+
+1. Obtén este repositorio (clona, o descomprime un paquete de este árbol).
+2. Abre la ventana (arriba, o el lanzador de Windows más abajo).
+3. **Setup**: comprobar, obtener las herramientas de MUN OS, diagnosticar
+   Docker, construir el entorno del SDK, luego **Get console image**.
+   Instala QEMU 8.2 o posterior si la lista dice que falta QEMU.
+4. **Project**: elige un motor, crea el proyecto, Build, Check, Pack.
+5. **Simulate**: Play in MUN OS. La consola virtual es una ventana QEMU de
+   MUN OS, no el simulador del SDK.
+
+`mdk os fetch` deja el checkout de MUN OS fijado en `.local/mun-os`. Play
+usa esa carpeta por defecto. **Get console image** ejecuta `mun get` contra
+la vista previa pública:
+
+```text
+https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.6/release.json
+```
+
+El empaquetado sigue usando la revisión de `mun-os.lock.json`. Un paquete
+`.mun` y un `.img` antiguo se copian a ese checkout como
+`.local/gamecards/NAME.img` para `mun play --card`.
+
+Si Play falla al momento, la ventana muestra el registro en
+`.local/mun/gui-play.log` dentro de la carpeta de mun-os.
+
 ## Qué puede hacer
 
 | Pestaña | Acciones | Igual que |
 | --- | --- | --- |
-| Setup | Comprobar este ordenador, obtener las herramientas de MUN OS, construir el entorno del SDK; **Check for updates** / **Update & restart** | `mdk doctor`, `mdk os fetch`, `mdk env build`; `git fetch` + `git pull --ff-only` |
-| Project | Elegir una **pista de motor**, crear un proyecto, luego compilar / comprobar / empaquetar | `mdk new` / copia del ejemplo; `build`, `check`, `pack` |
+| Setup | Comprobar este ordenador, obtener las herramientas de MUN OS, construir el entorno del SDK, obtener la imagen de la consola; **Check for updates** / **Update & restart** | `mdk doctor`, `mdk os fetch`, `mdk env build`, `mun get`; `git fetch` + `git pull --ff-only` |
+| Project | Elegir una **pista de motor**, crear un proyecto, construir el motor de Godot una vez, luego compilar / comprobar / empaquetar | `mdk new --engine`; `build.sh` de Godot; `build`, `check`, `pack` |
 | Engines | Mapa sincero de cada pista (lista / parcial / planificada) | — |
-| Simulate | **Play in MUN OS** (copia el `.img` empaquetado → `mun play --card`); o sesión en contenedor del SDK | `mun play --card …` / `mdk sim --container …` |
+| Simulate | **Play in MUN OS** (copia el `.mun` / `.img` empaquetado → `mun play --card`); o sesión en contenedor del SDK | `mun play --card …` / `mdk sim --container …` |
 
 **Update & restart** (también el botón **Update…** del encabezado) obtiene el
-remoto git del Devkit, adelanta tu rama actual y vuelve a abrir la ventana.
-Rechaza un árbol sucio o una rama divergente: limpia eso en una terminal
-antes. Necesita un clon git normal (no un zip sin `.git`).
+remoto git de este fork, adelanta tu rama actual y vuelve a abrir la
+ventana. Rechaza un árbol sucio o una rama divergente. Necesita un clon git
+normal (no un zip sin `.git`).
 
-**Play in MUN OS** necesita un checkout de mun-os (la carpeta donde ejecutas
-`py mun play`). Indica esa ruta una vez en la pestaña Simulate; se guarda con
-el resto de ajustes. **Pack then Play** empaqueta la tarjeta y abre QEMU de
-un tirón.
+El script de demostración headless de hello-mun está apagado salvo que el
+proyecto abierto sea el ejemplo nativo en C.
 
-### Pistas de motor (para todos)
+### Pistas de motor
 
 Un juego de MUN es siempre un programa **Linux AArch64** en una Game Card.
-La interfaz no finge que todo motor exporte hoy: nombra el camino:
 
 | Pista | Estado | Crear proyecto |
 | --- | --- | --- |
 | Nativo (C / SDL2) | Lista | `mdk new` (hello-mun) |
-| Godot 3.5 + FRT | Lista | copia `samples/hello-mun-godot3` |
-| Godot 3.6+ | Parcial | solo guía — usa la pista 3.5 y alinea tu build |
-| Godot 4.7 | Parcial | copia `samples/hello-mun-godot` (exportación a consola aún no) |
+| Godot 3 | Lista | `mdk new --engine godot3`; construye el motor una vez con `engines/godot3/template/build.sh`. Empaqueta `game.pck` más el build MUN de FRT. Aún no probado en una consola |
+| Godot 3.6+ | Parcial | solo guía — quédate en el motor Godot 3 fijado |
+| Godot 4.7 | Parcial | `mdk new --engine godot4`. Compila y simula; `mdk pack` rechaza el perfil beta con servidor de pantalla (`E-PROFILE-BETA`) |
 | Unity | Planificada | guía — hace falta un player arm64 y trabajo de perfil |
 | Unreal | Planificada | guía — probablemente un perfil Vulkan más adelante |
 | Trae tu propio binario | Lista | andamiaje de la tarjeta nativa; sustituye el ELF de entrada |
 
-Que el hardware «soporte Unity / Unreal» es necesario pero no basta: MUN
-sigue necesitando un perfil de ejecución, las reglas de la tarjeta (entrada
-≤ 64 MiB, `content/` noexec) y el empaquetado del Devkit. Hasta entonces
-esas filas quedan **Planificada** y apuntan a
-[traer un juego](https://github.com/Play-MUN/mun-os/blob/main/docs/guides/port-a-game.md).
-
-El paquete completo sigue siendo este repositorio: el cliente en C, los
-contratos, los ejemplos, los adaptadores de Godot, las pruebas y el propio
-`mdk`. La lógica de pistas vive en `tools/gui/engines.py` para que un motor
-nuevo sea datos, no un fork de la interfaz.
+Véase [`engines/godot3/README.md`](../engines/godot3/README.md) y
+[`engines/godot/README.md`](../engines/godot/README.md). Para un binario
+propio: [traer un juego](https://github.com/Play-MUN/mun-os/blob/dev/docs/guides/port-a-game.md).
 
 ## Windows (Snapdragon X Elite / ARM, y x86)
 
-Windows nativo aún no es un anfitrión de compilación de MUN: un juego de
+Windows nativo no es un anfitrión de compilación de MUN: un juego de
 consola es un programa Linux AArch64, y `mdk build` / `mdk sim --container`
 necesitan un motor de contenedores que ejecute `linux/arm64`. En Windows ese
-camino es **WSL 2 + Docker Desktop**.
+camino es **WSL 2 + Docker Desktop**. Jugar en la consola virtual también
+necesita **QEMU**. MUN OS oficial indica que una ventana QEMU en Windows
+aún no se ha probado.
 
 | Tu PC | Qué ocurre |
 | --- | --- |
-| Windows en ARM (Snapdragon X Elite y similares) | WSL 2 es ARM64; los contenedores `linux/arm64` corren de forma nativa — el mismo camino cómodo que Linux ARM64 / Apple Silicon |
-| Windows x86-64 | Docker emula `linux/arm64` (más lento); las tarjetas y las comprobaciones son las mismas |
+| Windows en ARM (Snapdragon X Elite y similares) | WSL 2 es ARM64; los contenedores `linux/arm64` corren de forma nativa. QEMU de Windows en ARM usa MSYS2 CLANGARM64 |
+| Windows x86-64 | Docker emula `linux/arm64` (más lento). QEMU 8.2+ del instalador de QEMU para Windows |
 
 1. En PowerShell con privilegios, desde la carpeta del repositorio:
    `powershell -ExecutionPolicy Bypass -File .\scripts\windows\Install-MdkGui.ps1`
-   Eso instala Tk en WSL cuando puede, pone **MUN Devkit** en el Escritorio,
-   e intenta abrir la ventana.
-2. O haz doble clic en **`MUN Devkit.bat`** en la raíz del repositorio (el mismo lanzador).
+   Eso instala Tk en WSL cuando puede, pone **mun-devkit-GUI** en el
+   Escritorio, e intenta abrir la ventana.
+2. O haz doble clic en **`mun-devkit-GUI.bat`** en la raíz del repositorio (`MUN Devkit.bat`
+   es el mismo lanzador, conservado para atajos antiguos).
 3. Instala [Docker Desktop](https://www.docker.com/products/docker-desktop/) y
-   activa la integración con WSL cuando quieras compilar / empaquetar / simular para la consola.
+   activa la integración con WSL cuando quieras compilar / empaquetar / simular.
+4. Instala QEMU y, en la ventana, pulsa **Get console image** antes de Play.
 
-Luego, en la ventana, usa **Setup** hasta que doctor esté en verde, abre **Project** y
-sigue el mismo recorrido que el README. La carpeta del proyecto (y los campos de
-«nuevo proyecto») se guardan en `~/.config/mun-devkit/gui-state.json` al cerrar
-la ventana.
+La carpeta del proyecto y las rutas de Play se guardan en
+`~/.config/mun-devkit/gui-state.json` al cerrar la ventana.
 
 Si la consola negra parpadea y se cierra: ejecuta el lanzador desde PowerShell
 para que el error se quede en pantalla (`.\scripts\windows\Launch-MdkGui.bat`).
@@ -93,14 +120,19 @@ o que WSLg necesite `wsl --update`.
 
 ## Descarga
 
-Una Release de GitHub puede adjuntar un zip de este árbol (código + puntos de
-entrada de la GUI + ayudas de Windows). Descomprime, ejecuta el script de
-Windows o `./mdk-gui` en macOS / Linux, y completa Setup una vez. Compilar
-sigue necesitando Docker (y en Windows, WSL), como arriba: la interfaz no
-puede inventar una cadena de herramientas que el anfitrión no tenga.
+Hasta que este fork publique una Release de GitHub, clona el repositorio.
+Una etiqueta `v*` posterior puede adjuntar un zip de este árbol (código +
+puntos de entrada de la GUI + ayudas de Windows). Descomprime, ejecuta el
+script de Windows o `./mdk-gui` en macOS / Linux, y completa Setup una vez.
+Compilar sigue necesitando Docker (y en Windows, WSL). Jugar sigue
+necesitando QEMU y `mun get`.
+
+Activa **Issues** en los ajustes de GitHub de este fork si quieres informes
+aquí. Los fallos del SDK oficial van a Play-MUN/mun-devkit.
 
 ## macOS y Linux
 
-El mismo recorrido binario que la CLI. En Apple Silicon y Linux ARM64 los
+El mismo recorrido que la CLI. En Apple Silicon y Linux ARM64 los
 contenedores son nativos. En Linux x86-64, Docker usa emulación para
-`linux/arm64` (véase la tabla de estado del README).
+`linux/arm64`. Play usa `qemu-system-aarch64` en `PATH` (`brew install qemu`
+o el paquete de la distribución).

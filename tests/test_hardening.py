@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Optional
 
 from support import MUN_OS, ROOT, SAMPLE, Scratch, isolate_git, needs, unavailable
 
@@ -120,6 +121,24 @@ class BuildCommands(unittest.TestCase):
     def test_a_line_of_several_commands(self):
         found = checks.compiler_commands("mkdir -p build && cc -O2 -Wl,-z,now -o build/game game.c | tee log; ls\n")
         self.assertEqual(found, [["cc", "-O2", "-Wl,-z,now", "-o", "build/game", "game.c"]])
+
+    def test_the_number_of_a_redirected_stream_is_not_an_argument(self):
+        for line in ("cc -O2 -o build/game game.c 2>&1", "cc -O2 -o build/game game.c 2>/dev/null", "cc -O2 -o build/game game.c 1>>log 2>&1"):
+            self.assertEqual(checks.compiler_commands(line + "\n"), [["cc", "-O2", "-o", "build/game", "game.c"]], line)
+        self.assertEqual(checks.compiler_commands("cc -O2 -c a.c 2 | tee log\n"), [["cc", "-O2", "-c", "a.c", "2"]])
+
+    def test_a_command_written_over_several_lines_is_one_command(self):
+        # As make echoes a recipe line that ends in a backslash: the backslash, then the rest on the next line.
+        log = ("mkdir -p build\n"
+               "cc -O2 -fstack-protector-strong -c -o build/a.o \\\n"
+               "\t\tsrc/a.c src/b.c \\\n"
+               "\t\t-Wl,-z,now -lm\n"
+               "python3 tools/stage_content.py build/content\n")
+        self.assertEqual(checks.compiler_commands(log),
+                         [["cc", "-O2", "-fstack-protector-strong", "-c", "-o", "build/a.o", "src/a.c", "src/b.c",
+                           "-Wl,-z,now", "-lm"]])
+        # A backslash that ends the whole output joins nothing and hides nothing before it.
+        self.assertEqual(checks.compiler_commands("cc -c a.c\ncc -c b.c \\"), [["cc", "-c", "a.c"], ["cc", "-c", "b.c"]])
 
     def test_complete_commands_leave_no_finding(self):
         self.assertEqual(checks.check_build_commands(self.commands()), [])
@@ -296,6 +315,99 @@ class Built(unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
         self.assertIn("W-HARDEN-BUILD", built.stdout)
         self.assertNotIn("E-HARDEN", built.stdout)
+
+    def test_commands_brought_with_a_program_count_for_that_program_alone(self):
+        # As an engine built earlier brings them (engines/godot/template/commands.py): the build
+        # prints nothing, and the commands come in build/ with the SHA-256 of the program they built.
+        (self.holder / "build.sh").write_text("mkdir -p build\n" + HARDENED + "\n", encoding="utf-8")
+        self.describe("sh build.sh", 'hardening = "required"')
+        built = self.mdk("build")
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        program = checks.sha256_file(self.holder / "build" / "game")
+        brought = self.holder / "build" / checks.COMMANDS_FILE
+
+        def check(sha256: str, command: str):
+            brought.write_text(json.dumps({"format": "mdk-compile-commands/1", "program_sha256": sha256,
+                                           "commands": [command.split()]}), encoding="utf-8")
+            done = self.mdk("check", "--json")
+            report = json.loads(done.stdout)
+            return done.returncode, [found["code"] for found in report["errors"] + report["warnings"]], report
+
+        self.assertEqual(check(program, HARDENED)[:2], (0, []))
+        status, found, report = check("0" * 64, HARDENED)
+        self.assertEqual((status, found), (0, ["W-HARDEN-BUILD"]))
+        self.assertIn("those of another program", report["warnings"][0]["message"])
+        self.assertEqual(check(program, HARDENED.replace(" -fstack-clash-protection", ""))[:2],
+                         (2, ["E-HARDEN-BUILD"]))
+
+    def in_a_folder(self, run: str) -> None:
+        """The project of describe(), its entry in a folder of build/ of its own: build/mun/game."""
+        self.describe(run.replace("build/game", "build/mun/game"), 'hardening = "required"')
+        described = self.holder / project.FILE_NAME
+        described.write_text(described.read_text(encoding="utf-8").replace('"build/game"', '"build/mun/game"'),
+                             encoding="utf-8")
+
+    def test_a_program_in_a_folder_of_build_is_judged_by_the_commands_mdk_build_saw(self):
+        # A C game: `mdk build` saves what the build printed in build/, wherever the entry is.
+        self.in_a_folder("mkdir -p build/mun && " + HARDENED)
+        built = self.mdk("build")
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        self.assertIn("check: passed", built.stdout)
+        self.assertNotIn("warning", built.stdout)
+        self.assertTrue((self.holder / "build" / checks.COMMANDS_FILE).is_file())
+
+        self.in_a_folder("mkdir -p build/mun && " + HARDENED.replace(" -fstack-clash-protection", ""))
+        built = self.mdk("build")
+        self.assertEqual(built.returncode, 2, built.stdout + built.stderr)
+        self.assertIn("E-HARDEN-BUILD", built.stdout)
+
+    def test_commands_beside_an_entry_in_a_folder_count_for_that_entry_alone(self):
+        # As a game that keeps its engine in a folder of build/ of its own copies it with its
+        # commands (build.sh --verify --copy-to): beside the entry, naming it by its SHA-256.
+        self.in_a_folder("sh build.sh")
+        (self.holder / "build.sh").write_text(
+            "mkdir -p build/mun\n" + HARDENED.replace("build/game", "build/mun/game") + "\n", encoding="utf-8")
+        built = self.mdk("build")
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        self.assertIn("W-HARDEN-BUILD", built.stdout)             # the script printed nothing: nothing seen yet
+        program = checks.sha256_file(self.holder / "build" / "mun" / "game")
+        beside = self.holder / "build" / "mun" / checks.COMMANDS_FILE
+        in_build = self.holder / "build" / checks.COMMANDS_FILE
+        lacking = HARDENED.replace(" -fstack-clash-protection", "")
+
+        def save(place: Path, sha256: Optional[str], command: str) -> None:
+            said = {"format": "mdk-compile-commands/1", "commands": [command.split()]}
+            if sha256 is not None:
+                said["program_sha256"] = sha256
+            place.write_text(json.dumps(said), encoding="utf-8")
+
+        def check():
+            done = self.mdk("check", "--json")
+            report = json.loads(done.stdout)
+            return done.returncode, [found["code"] for found in report["errors"] + report["warnings"]], report
+
+        save(beside, program, HARDENED)
+        self.assertEqual(check()[:2], (0, []))
+        # The entry's own commands come first: neither another program's in build/ nor those naming
+        # none there, one of them without an option, are counted for it.
+        save(in_build, "0" * 64, lacking)
+        self.assertEqual(check()[:2], (0, []))
+        save(in_build, None, lacking)
+        self.assertEqual(check()[:2], (0, []))
+        save(beside, program, lacking)
+        self.assertEqual(check()[:2], (2, ["E-HARDEN-BUILD"]))
+        # Another program's beside it are not counted for it; those naming none, in build/, are.
+        save(beside, "0" * 64, HARDENED)
+        self.assertEqual(check()[:2], (2, ["E-HARDEN-BUILD"]))
+        in_build.unlink()
+        status, found, report = check()
+        self.assertEqual((status, found), (0, ["W-HARDEN-BUILD"]))
+        self.assertIn("those of another program", report["warnings"][0]["message"])
+        self.assertIn(str(beside), report["warnings"][0]["remedy"])
+        beside.unlink()
+        status, found, report = check()
+        self.assertEqual((status, found), (0, ["W-HARDEN-BUILD"]))
+        self.assertIn("were not seen", report["warnings"][0]["message"])
 
     def test_in_the_environment_fortification_follows_optimisation(self):
         # The environment's make is not this computer's: the same probes, asked there.

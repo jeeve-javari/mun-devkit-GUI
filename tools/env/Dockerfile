@@ -16,6 +16,12 @@
 # Mesa's software renderer is installed so that a GL game can be run without a
 # display in checks; it says nothing about a console's GPU.
 #
+# For a profile with a display server the simulator starts one here: Weston,
+# with no screen behind it. Mesa's software Vulkan driver lets a Vulkan game
+# run the same way. Both are the simulator's: neither says a console has
+# them, and `mdk sim --libraries` judges what a game loads by the profile's
+# own packages, not by what is installed here.
+#
 # The snapshot is fetched over plain HTTP because the base image carries no
 # certificate store; apt verifies every package against the archive's signed
 # index, and the date makes that index fixed.
@@ -36,10 +42,11 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
       gcc libc6-dev make python3 \
       libsdl2-dev libopenal-dev \
       libgl1 libegl1 libgbm1 libgl1-mesa-dri \
+      weston libvulkan-dev libvulkan1 mesa-vulkan-drivers \
  && rm -rf /var/lib/apt/lists/*
 
 # What this environment is, for build records.
 RUN { echo "snapshot=${SNAPSHOT}"; \
       echo "gcc=$(gcc -dumpfullversion)"; \
-      for p in libc6 libsdl2-2.0-0 libopenal1 libgl1 libasound2t64 libstdc++6; do \
+      for p in libc6 libsdl2-2.0-0 libopenal1 libgl1 libasound2t64 libstdc++6 weston libvulkan1 mesa-vulkan-drivers; do \
         echo "$p=$(dpkg-query -W -f='${Version}' $p 2>/dev/null)"; done; } > /etc/mun-devkit-env

@@ -10,12 +10,14 @@ validates the card, and a console runs the game."""
 
 import hashlib
 import json
+import os
 import re
 import shlex
+import stat
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from . import elf, osrepo
+from . import dirsaves, elf, frontdisplay, menu, new, osrepo
 from .errors import MdkError
 from .project import Project
 
@@ -145,9 +147,18 @@ def compiler_commands(log: str) -> List[List[str]]:
     """The compiler's commands in a build's output, as arguments: the lines
     a build tool echoes before running them (make does; a tool that prints
     none leaves nothing to read). A line may hold several commands
-    (`mkdir -p build && cc ...`)."""
+    (`mkdir -p build && cc ...`), and a command may be written over several
+    lines, each but the last ending in a backslash, as make echoes it."""
     found = []
+    lines: List[str] = []
     for line in log.splitlines():
+        if lines and lines[-1].rstrip().endswith("\\"):
+            lines[-1] = lines[-1].rstrip()[:-1] + " " + line.strip()
+        else:
+            lines.append(line)
+    for line in lines:
+        if line.rstrip().endswith("\\"):   # the output ended there: nothing follows to join
+            line = line.rstrip()[:-1]
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         try:
@@ -157,6 +168,8 @@ def compiler_commands(log: str) -> List[List[str]]:
         words: List[str] = []
         for token in tokens + [";"]:
             if token and not set(token) - set("();<>|&"):          # an operator: the command ends here
+                if words and words[-1].isdigit() and token[0] in "<>":
+                    words.pop()               # the 2 of `2>&1` belongs to the redirection
                 if words and COMPILER.fullmatch(Path(words[0]).name) and not {"-E", "-M", "-MM"} & set(words):
                     found.append(words)
                 words = []
@@ -225,9 +238,222 @@ def check_content(directory: Path, entry_name: str) -> Tuple[List[MdkError], Lis
     return errors, warnings, {"files": files, "bytes": total}
 
 
-def check_project(project: Project, mun_os: Path) -> Dict[str, Any]:
+def output_file(project: Project, mun_os: Path) -> Path:
+    """What `mdk pack` makes of `project` with the MUN OS at `mun_os`: the
+    game package `build/NAME.mun` when that MUN OS's card tool writes them,
+    which it shows by judging the name under the rule the console's library
+    reads; otherwise the disk image `build/NAME.img`. A name the rule
+    refuses is refused here, with one that would do."""
+    judged = osrepo.package_name(mun_os, f"{project.name}.mun")
+    if judged is None:
+        return project.image
+    if not judged["valid"]:
+        suggested = judged.get("suggested")
+        raise MdkError("E-PACKAGE-NAME", f"The game package of this project cannot be called {judged['name']}: "
+                       f"{judged['problem']}.", "Rename the project (`name` under [project] in mun-project.toml) to one "
+                       "the console reads" + (f"; for instance {Path(suggested).stem}." if suggested else "."))
+    return project.output / judged["name"]
+
+
+def check_package_name(project: Project, mun_os: Path) -> List[MdkError]:
+    """The name the game's package would have, judged now and not only when
+    it is made (output_file)."""
+    try:
+        output_file(project, mun_os)
+    except MdkError as refused:
+        return [refused]
+    return []
+
+
+def check_bounds(content: Path, mun_os: Path) -> List[MdkError]:
+    """The content tree, held to the bounds every reader of a card holds it
+    to (how deep, how many entries, how long its paths together), by MUN
+    OS's own check and with its figures. A MUN OS without that check says
+    nothing here. The image holds the entry and a Shape package besides: the
+    card tool, which sees them all, has the last word."""
+    bounded = osrepo.content_bounds(mun_os)
+    if bounded is None:
+        return []
+    try:
+        bounded(content, ".", named="content")
+    except osrepo.mun_card(mun_os).errors.CardError as refused:
+        return [MdkError("E-CONTENT-BOUNDS", "The content is more than a console reads of a game: "
+                         f"[{refused.code}] {refused.message}.",
+                         "See the bounds in MUN OS's docs/runtime.md; flatten or pack the data the game reads.",
+                         str(refused.detail or ""))]
+    return []
+
+
+def check_saves(project: Project, mun_os: Path) -> List[MdkError]:
+    """A declaration of directory saves, judged by the rule MUN OS reads a
+    card's manifest with: the same function, so the two cannot disagree."""
+    if project.saves is None:
+        return []
+    try:
+        dirsaves.declared(project.saves, osrepo.mun_card(mun_os))
+    except MdkError as refused:
+        return [refused]
+    return []
+
+
+def check_shape(project: Project, mun_os: Path, snapshot: Optional[Path] = None
+                ) -> Tuple[List[MdkError], List[MdkError], Optional[Dict[str, Any]]]:
+    """The MUN Shape package the card will carry (MUN OS's docs/shape.md),
+    judged by the checker a console reads it with: the same function, so the
+    two cannot disagree. A package reaches the card only as card.shape names
+    it: the card tool copies it to the content's mun-shape/, a name MUN keeps
+    for it. Gives (errors, warnings, what a console would use).
+
+    With `snapshot` (a path that does not exist yet), the package is first
+    copied there by MUN OS's own staging, the files a card would take and no
+    others, and that copy is what is judged: `mdk pack` then makes the card
+    from it, so an edit to the folder meanwhile cannot reach the card."""
+    errors: List[MdkError] = []
+    warnings: List[MdkError] = []
+    tools = osrepo.mun_card(mun_os)
+    package = tools.shape.PACKAGE_DIR
+    if project.content is not None and os.path.lexists(project.content / package):
+        errors.append(MdkError("E-SHAPE", f"The content holds {package}/, the name MUN keeps for a card's Shape "
+                               "package.", "Keep the package out of the content and name its folder with card.shape: "
+                               "the card tool puts it there, checked."))
+    folder = project.shape
+    if folder is None:
+        return errors, warnings, None
+    named = project.card["shape"]
+    if not project.profile["content"]:
+        errors.append(MdkError("E-SHAPE", f"The profile {project.profile['profile']} has no content, and a Shape "
+                               "package is part of a card's content.", "Use a profile with content, or leave out "
+                               "card.shape."))
+    try:
+        found = os.lstat(folder)
+    except (FileNotFoundError, NotADirectoryError):     # nothing there, or a file on the way to it
+        found = None
+    except OSError as exc:
+        errors.append(MdkError("E-SHAPE", f"The folder card.shape names, {named}, cannot be read.",
+                               "Check that the folder and the ones above it can be read.", str(exc)))
+        return errors, warnings, None
+    if found is None or not stat.S_ISDIR(found.st_mode):
+        errors.append(MdkError("E-SHAPE", f"card.shape names {named}, which is not a folder.",
+                               "Name the folder that holds shape.json; MUN OS's `mun-card shape init <folder>` "
+                               "writes a template."))
+        return errors, warnings, None
+    if snapshot is not None:
+        try:
+            tools.shapetools.stage_package(folder, snapshot)
+        except (OSError, tools.errors.CardError) as exc:
+            errors.append(MdkError("E-SHAPE", f"The Shape package in {named} could not be copied to be packed: "
+                                   f"{getattr(exc, 'message', None) or exc}.", "Check that its files can be read."))
+            return errors, warnings, None
+        folder = snapshot
+    # Measured with the card's version, as the console's card service writes the package out.
+    result = tools.shape.check_package(tools.source.DirectorySource(folder), version=project.card["version"])
+    used = {"folder": named, "state": result.state,
+            "format": result.shape.get("declared_format") if result.shape else None,
+            "notes": [note.to_dict() for note in result.notes]}
+    # A folder is the package itself, so its state is ready, partial or unused: "none" is a card's
+    # (no mun-shape/ at all), and a folder without shape.json is unused, with the note that says so.
+    if result.state != "ready":
+        # What the console would drop, as MUN OS's card tool lists it when it refuses such a package.
+        lost = "; ".join(f"[{note.code}] {note.where or note.block or 'the package'}" for note in result.notes
+                         if note.level in ("unused", "dropped", "fallback"))
+        how = "in part" if result.state == "partial" else "not at all"
+        if project.card.get("shape_partial"):
+            warnings.append(MdkError("W-SHAPE-PARTIAL", f"A console would use the Shape package in {named} {how}: "
+                                     f"{lost}.", "card.shape_partial makes the card anyway: what is dropped comes "
+                                     "from MUN's own look."))
+        else:
+            errors.append(MdkError("E-SHAPE", f"A console would use the Shape package in {named} {how}: {lost}.",
+                                   "Fix what is listed (MUN OS's `mun-card shape check <folder>` says why each is "
+                                   "dropped), or set card.shape_partial = true to make the card with what is used."))
+    return errors, warnings, used
+
+
+def check_menu(project: Project, mun_os: Path) -> Tuple[List[MdkError], List[menu.Option]]:
+    """The game's menu, judged by the rule MUN OS reads a card's manifest
+    with, and the options as that rule reads them (menu.declared)."""
+    try:
+        return [], menu.declared(project.menu, mun_os)
+    except MdkError as refused:
+        return [refused], []
+
+
+def limits(profile: Dict[str, Any], entry: Dict[str, Any]) -> Dict[str, Any]:
+    """What a console allows a session of `profile`, as its record has it
+    (contracts/profiles/), and what the entry's copy leaves of the launch
+    store: the one share of it known before the game runs. The store also
+    holds the game's working directory and the saves being written (MUN OS's
+    docs/runtime.md, "Bounds and their reasons"). Memory, tasks and /dev/shm
+    are a console's own: nothing in mdk applies them, and `stage` says whose
+    figures they are (an accepted profile's are MUN OS's, provisional there;
+    a beta profile's are this devkit's reading)."""
+    store = profile["launch_store_bytes"]
+    said = {"entry_max_bytes": profile["entry_max_bytes"], "launch_store_bytes": store, **profile["limits"],
+            "stage": profile["stage"]}
+    if "size" in entry:
+        said["launch_store_left_bytes"] = max(store - entry["size"], 0)
+    return said
+
+
+def check_front_display(project: Project, mun_os: Path) -> Tuple[List[MdkError], Optional[str]]:
+    """The game's use of the front display, judged by the rule MUN OS reads
+    a card's manifest with, and the API as that rule reads it
+    (frontdisplay.declared)."""
+    try:
+        return [], frontdisplay.declared(project.front_display, mun_os)
+    except MdkError as error:
+        return [error], None
+
+
+def saved_commands(path: Path) -> Tuple[List[List[str]], Optional[str]]:
+    """The commands a COMMANDS_FILE holds and the SHA-256 of the program it
+    names, None when it names none (as `mdk build` writes it): ([], None)
+    for a file that is not there or not one."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        return [words for words in record["commands"] if isinstance(words, list)], record.get("program_sha256")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return [], None
+
+
+def check_saved_commands(project: Project, entry: Dict[str, Any]) -> Tuple[List[MdkError], List[MdkError]]:
+    """The compile commands saved for the project's entry, judged for it
+    (`entry` as check_entry describes it): (errors, warnings).
+
+    Two places are read: beside the entry, where `build.sh --verify
+    --copy-to` puts an engine built earlier with its commands (a game may
+    keep its engine in a folder of build/ of its own), and the build folder,
+    where `mdk build` writes those it saw the build print. Commands that
+    name a program by its SHA-256 (engines/godot/template/commands.py) are
+    judged only for that program: those naming the entry are taken first,
+    wherever they are; then those naming none, as `mdk build` saves them;
+    those naming another program are said, never counted."""
+    places = list(dict.fromkeys((project.entry.parent / COMMANDS_FILE, project.output / COMMANDS_FILE)))
+    found = [(place, *saved_commands(place)) for place in places]
+    found = [(place, commands, program) for place, commands, program in found if commands]
+    for wanted in (entry["sha256"], None):
+        for _place, commands, program in found:
+            if program == wanted:
+                return check_build_commands(commands, entry.get("machine", "")), []
+    if found:
+        return [], [MdkError(
+            "W-HARDEN-BUILD", "The compile commands saved are those of another program.",
+            f"{', '.join(str(place) for place, _, _ in found)} "
+            f"{'names' if len(found) == 1 else 'name'} a program with another SHA-256 than "
+            f"{project.entry.name}. Copy the engine with its commands (build.sh --verify --copy-to), "
+            "or build again with `mdk build`.")]
+    return [], [MdkError(
+        "W-HARDEN-BUILD", "The build's compile commands were not seen.",
+        "Stack-clash protection leaves no mark in a program: mdk reads it from the commands "
+        f"`mdk build` saw the build print ({COMMANDS_FILE} in build/), or from those an engine built "
+        f"earlier brings ({COMMANDS_FILE} beside the entry). Build with `mdk build`, with a tool that "
+        "prints them, or copy the engine with its commands (build.sh --verify --copy-to).")]
+
+
+def check_project(project: Project, mun_os: Path, shape_snapshot: Optional[Path] = None) -> Dict[str, Any]:
     """Everything mdk checks for a project. Returns a report:
-    {"ok", "errors", "warnings", "entry", "content", "card"}."""
+    {"ok", "errors", "warnings", "entry", "content", "card", "shape", "menu",
+    "front_display", "limits"}.
+    `shape_snapshot`: where to copy the Shape package to judge it (check_shape)."""
     validate = osrepo.mun_card(mun_os).validate
     errors: List[MdkError] = []
     warnings: List[MdkError] = []
@@ -236,15 +462,43 @@ def check_project(project: Project, mun_os: Path) -> Dict[str, Any]:
         errors.append(MdkError("E-CARD-ID", f"card.id {card['id']!r} is not valid.",
                                "3 to 64 characters: lowercase letters, digits, '.', '-' or '_', starting with a "
                                "letter or digit. Keep one id for every edition of the same game: it names the save."))
+    # After v0.1.0-dev.5 MUN OS also bounds a version's length, under its own rule: asked here, so a
+    # version this check passes is one the card is made with. Before, the pattern was the whole rule.
+    carried = getattr(validate, "valid_version", None)
     if not validate.VERSION_PATTERN.fullmatch(card["version"]):
         errors.append(MdkError("E-CARD-VERSION", f"card.version {card['version']!r} is not valid.",
                                "Use up to four dot-separated numbers, for example 1.2.0."))
+    elif carried is not None and not carried(card["version"]):
+        errors.append(MdkError("E-CARD-VERSION", f"card.version has {len(card['version'])} characters: this MUN OS "
+                               f"carries a version of up to {validate.VERSION_MAX_CHARS}.",
+                               "Use a shorter one. A console refuses such a card whole and never shortens a "
+                               "version: a save names the version it was written by."))
     if not card["title"].strip() or len(card["title"]) > validate.TITLE_MAX_CHARS:
         errors.append(MdkError("E-CARD-TITLE", "card.title is empty or longer than "
                                f"{validate.TITLE_MAX_CHARS} characters."))
-    if card["profile"] not in validate.PROFILES:
+    # A beta profile is one MUN OS does not have yet: that is said once, as a remark (below).
+    if card["profile"] not in validate.PROFILES and project.profile["stage"] == "accepted":
         errors.append(MdkError("E-PROFILE", f"This MUN OS revision's validator does not know the profile "
                                f"{card['profile']!r}.", "It knows: " + ", ".join(validate.PROFILES) + "."))
+    if project.profile["stage"] != "accepted":
+        warnings.append(MdkError(
+            "W-PROFILE-BETA", f"The profile {project.profile['profile']} is a beta: {project.profile['status']}.",
+            "Use it to try a build early. What it promises may change, and no image of the game can be made for it "
+            "until MUN OS has it."))
+    errors += check_package_name(project, mun_os)
+    errors += check_saves(project, mun_os)
+    menu_errors, options = check_menu(project, mun_os)
+    errors += menu_errors
+    panel_errors, panel = check_front_display(project, mun_os)
+    errors += panel_errors
+    shape_errors, shape_warnings, shape = check_shape(project, mun_os, shape_snapshot)
+    errors += shape_errors
+    warnings += shape_warnings
+    try:
+        of_engine = new.ENGINES[new.engine_of(project.directory)].data
+    except MdkError as unknown:          # which kind of project this is cannot be told: nothing passes on a guess
+        errors.append(unknown)
+        of_engine = None
     entry_errors, entry_warnings, entry = check_entry(project.entry, project.profile)
     errors += entry_errors
     warnings += entry_warnings
@@ -252,26 +506,23 @@ def check_project(project: Project, mun_os: Path) -> Dict[str, Any]:
         required = project.build.get("hardening") == "required"
         (errors if required else warnings).extend(check_hardening(project.entry.name, entry, required))
         if required:
-            try:
-                record = json.loads((project.output / COMMANDS_FILE).read_text(encoding="utf-8"))
-                commands = [words for words in record["commands"] if isinstance(words, list)]
-            except (OSError, ValueError, KeyError, TypeError):
-                commands = []
-            if commands:
-                errors += check_build_commands(commands, entry.get("machine", ""))
-            else:
-                warnings.append(MdkError(
-                    "W-HARDEN-BUILD", "The build's compile commands were not seen.",
-                    "Stack-clash protection leaves no mark in a program: mdk reads it from the commands "
-                    "`mdk build` saw the build print. Build with `mdk build`, with a tool that prints them."))
+            commands_errors, commands_warnings = check_saved_commands(project, entry)
+            errors += commands_errors
+            warnings += commands_warnings
     content: Dict[str, Any] = {}
     if project.content is not None:
-        if project.profile["card_variant"] != "game-gl":
-            errors.append(MdkError("E-CONTENT", f"The card tool adds content only to a {project.profile['profile']} "
-                                   "card's GL variant.", "Use the GL profile, or keep the data inside the entry."))
+        if not project.profile["content"]:
+            errors.append(MdkError("E-CONTENT", f"The profile {project.profile['profile']} has no content: the "
+                                   "console mounts none for it.",
+                                   "Use a profile with content, or keep the data inside the entry."))
         content_errors, content_warnings, content = check_content(project.content, project.entry.name)
         errors += content_errors
         warnings += content_warnings
+        # A game made with an engine has data only that engine can judge: the kind of project says which.
+        if of_engine is not None and not content_errors:
+            errors += of_engine(project.content)
+        if not content_errors:
+            errors += check_bounds(project.content, mun_os)
     size_mib = card.get("size_mib")
     if entry and isinstance(size_mib, int):
         need = entry.get("size", 0) + content.get("bytes", 0)
@@ -280,8 +531,10 @@ def check_project(project: Project, mun_os: Path) -> Dict[str, Any]:
         if need + 6 * MIB > size_mib * MIB:
             warnings.append(MdkError(
                 "W-CARD-SIZE", f"The entry and content take {need / MIB:.1f} MiB of a {size_mib} MiB card.",
-                "Leave room for the file system and the saves: raise card.size_mib."))
-    return {"ok": not errors, "errors": errors, "warnings": warnings, "entry": entry, "content": content, "card": card}
+                "Leave room for the file system and the saves: raise card.size_mib, or leave it out and MUN OS's "
+                "card tool chooses the size."))
+    return {"ok": not errors, "errors": errors, "warnings": warnings, "entry": entry, "content": content, "card": card,
+            "shape": shape, "menu": options, "front_display": panel, "limits": limits(project.profile, entry)}
 
 
 def render(report: Dict[str, Any]) -> str:
@@ -300,6 +553,26 @@ def render(report: Dict[str, Any]) -> str:
     content = report.get("content") or {}
     if content:
         lines.append(f"content  {content['files']} files, {content['bytes'] / MIB:.2f} MiB")
+    if report.get("menu"):
+        lines.append(f"menu     {menu.describe(report['menu'])}")
+    if report.get("front_display"):
+        lines.append(f"panel    {frontdisplay.describe(report['front_display'])}")
+    shape = report.get("shape")
+    if shape:
+        lines.append(f"shape    {shape['folder']}: {shape['format'] or 'no format read'}, a console would use "
+                     + {"ready": "all of it", "partial": "part of it", "unused": "none of it"}.get(shape["state"],
+                                                                                                 "nothing"))
+    bounds = report.get("limits")
+    if bounds:
+        store = f"launch store {bounds['launch_store_bytes'] // MIB} MiB"
+        if "launch_store_left_bytes" in bounds:
+            lines.append(f"limits   entry {entry['size'] / MIB:.2f} of {bounds['entry_max_bytes'] // MIB} MiB; {store}: "
+                         f"{bounds['launch_store_left_bytes'] / MIB:.2f} MiB left once the entry is copied")
+        else:
+            lines.append(f"limits   entry of at most {bounds['entry_max_bytes'] // MIB} MiB; {store}")
+        whose = "provisional in MUN OS" if bounds["stage"] == "accepted" else "this devkit's reading of a beta profile"
+        lines.append(f"         memory {bounds['memory']}, tasks {bounds['tasks']}, /dev/shm {bounds['shm']}: {whose}, "
+                     "not applied by mdk sim")
     for finding in report["warnings"] + report["errors"]:
         lines.append(finding.render())
     lines.append("check: " + ("passed" if report["ok"] else f"{len(report['errors'])} error(s)")

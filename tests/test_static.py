@@ -8,8 +8,10 @@ The C a game is made of (the client, the sample, their tests) is compiled
 in the SDK environment with the compiler's own analyser (-fanalyzer) and
 must give no warning at all.
 
-pyflakes must find nothing. Bandit's warnings are each looked at; one that
-is not a defect is marked on its own line with the rule and the reason:
+pyflakes must find nothing, and neither must mypy, over mdk for Python 3.9
+(mypy.ini), with nothing it reads left out but MUN OS's own card package.
+Bandit's warnings are each looked at; one that is not a defect is marked on
+its own line with the rule and the reason:
 
     done = subprocess.run(command, check=False)  # nosec B603: no shell; the arguments are ...
 
@@ -96,6 +98,24 @@ class Analysers(unittest.TestCase):
             [str(BIN / "pyflakes"), *SOURCES], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual((done.stdout.splitlines(), done.stderr), ([], ""))
 
+    def test_mypy_finds_nothing(self):
+        done = subprocess.run(  # nosec B603: the pinned analyser, by its full path, with the repository's own settings
+            [str(BIN / "mypy"), "--config-file", "mypy.ini"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(done.stdout.startswith("Success: no issues found"), done.stdout)
+
+    def test_the_type_checker_is_not_told_to_look_away(self):
+        # Nothing is marked or switched off: the one module it does not find is MUN OS's, loaded at run time.
+        settings = (ROOT / "mypy.ini").read_text(encoding="utf-8")
+        sections = re.findall(r"(?m)^\[(.+)\]$", settings)
+        self.assertEqual(sections, ["mypy", "mypy-mun_card.*"])
+        for weakening in ("ignore_errors", "disable_error_code", "follow_imports", "exclude"):
+            self.assertNotIn(weakening, settings)
+        marked = [f"{path.relative_to(ROOT)}:{number}" for path in sorted((ROOT / "tools" / "mdk").rglob("*.py"))
+                  for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                  if "type: ignore" in line]
+        self.assertEqual(marked, [])
+
     def test_bandit_finds_nothing_that_was_not_reviewed(self):
         report = self.bandit()
         self.assertEqual(report["errors"], [])
@@ -115,9 +135,20 @@ class Analysers(unittest.TestCase):
 
 
 C_SOURCES = ["src/main.c", "src/game.c", "src/draw.c", "src/sound.c", "src/config.c", "tests/test_game.c",
-             "/opt/mun-devkit/client/c/mun.c", "/opt/mun-devkit/client/c/tests/munc.c"]
-ANALYSE = ('for f in "$@"; do cc -std=c11 -O2 -fanalyzer -Wall -Wextra -Wpedantic -Wshadow -Wconversion '
-           '-Wno-sign-conversion -Isrc -I/opt/mun-devkit/client/c $(sdl2-config --cflags) -c -o /dev/null "$f" '
+             "/opt/mun-devkit/client/c/mun.c", "/opt/mun-devkit/client/c/tests/munc.c",
+             "/opt/mun-devkit/client/c/mun_display.c", "/opt/mun-devkit/client/c/tests/mundisplay.c",
+             "/opt/mun-devkit/samples/panel-ramp/main.c", "/opt/mun-devkit/samples/panel-sonar/src/main.c",
+             "/opt/mun-devkit/samples/panel-sonar/src/sonar.c", "/opt/mun-devkit/samples/panel-sonar/tests/test_sonar.c",
+             *(f"/opt/mun-devkit/samples/{sample}/{name}" for sample, names in (
+                 ("panel-lock", ("src/main.c", "src/lock.c", "src/draw.c", "src/screen.c", "tests/test_lock.c")),
+                 ("panel-terminal", ("src/main.c", "src/terminal.c", "src/draw.c", "src/screen.c", "tests/test_terminal.c")))
+               for name in names)]
+# Each file is compiled with its own sample's headers first: the two scenes have a draw.h and a
+# screen.h each, and hello-mun a draw.h of its own.
+ANALYSE = ('for f in "$@"; do own="$(dirname "$(dirname "$f")")/src"; '
+           'cc -std=c11 -O2 -fanalyzer -Wall -Wextra -Wpedantic -Wshadow -Wconversion '
+           '-Wno-sign-conversion -I"$own" -Isrc -I/opt/mun-devkit/samples/panel-sonar/src -I/opt/mun-devkit/client/c '
+           '$(sdl2-config --cflags) -c -o /dev/null "$f" '
            '|| echo "$f: not compiled"; done 2>&1')
 
 

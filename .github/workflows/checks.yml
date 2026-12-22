@@ -6,7 +6,10 @@
 #   make check        the tests a computer without a container runtime can
 #                     run, on Linux and macOS, and the analysers on Linux
 #   make check-full   every test, none skipped, on Linux ARM64: the build
-#                     environment, the sample built and packed, the engine
+#                     environment, the sample built and packed, the MUN
+#                     builds of both engines and the Godot 4 engine the
+#                     tests build as a game would, made in this run (engine)
+
 name: Checks
 
 on:
@@ -57,13 +60,70 @@ jobs:
         run: make analyse
       - name: ShellCheck
         if: runner.os == 'Linux'
-        run: shellcheck engines/godot/fetch.sh
+        run: shellcheck engines/godot/fetch.sh engines/godot/template/build.sh engines/godot/template/export-pack.sh engines/godot3/fetch.sh engines/godot3/template/build.sh tests/godot4-engine/build.sh
+
+  # The MUN builds of the two engines, and the Godot 4 engine built with the
+  # tests' own module, fix and switches (tests/godot4-engine), each on a
+  # runner of its own and at the same time: one after the other, they would
+  # leave check-full no room in its time. Built here every time, from the
+  # verified sources, and handed to check-full within this run only: what
+  # the gate runs is what this revision builds, never a file kept from before.
+  engine:
+    name: MUN build of ${{ matrix.engine }} (ubuntu-24.04-arm)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # An artifact does not keep a file's mode: each build travels as a tar.
+        include:
+          - engine: godot3
+            build: engines/godot3/template/build.sh
+            pack: tar -cf mun-godot3.tar .local/godot3/*/mun
+          - engine: godot
+            build: engines/godot/template/build.sh
+            pack: tar -cf mun-godot.tar .local/godot/*/mun
+          - engine: godot-probe
+            build: tests/godot4-engine/build.sh
+            pack: tar -cf mun-godot-probe.tar .local/probe-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The build environment
+        run: ./mdk env build
+      - name: The MUN build of the engine
+        run: ${{ matrix.build }}
+      - name: The build, as one file
+        run: ${{ matrix.pack }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mun-${{ matrix.engine }}
+          path: mun-${{ matrix.engine }}.tar
+          if-no-files-found: error
+          retention-days: 1
 
   check-full:
     name: make check-full (ubuntu-24.04-arm)
+    needs: engine
+    # Always runs, and fails at once unless every engine build succeeded: a
+    # required job skipped because a job it needs failed, was cancelled or was
+    # skipped would not stop a merge.
+    if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
+      - name: Require every engine build to have succeeded
+        env:
+          ENGINE_RESULT: ${{ needs.engine.result }}
+        run: |
+          if [ "$ENGINE_RESULT" != "success" ]; then
+            echo "Engine builds reported $ENGINE_RESULT. The full check cannot run." >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
@@ -82,8 +142,20 @@ jobs:
         run: ./mdk env build
       - name: The sample, built and packed
         run: make sample
-      - name: The pinned engine
-        run: engines/godot/fetch.sh
+      - name: The pinned engines
+        run: |
+          engines/godot/fetch.sh
+          engines/godot3/fetch.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: mun-*
+          path: ${{ runner.temp }}/engine-builds
+          merge-multiple: true
+      - name: The MUN builds of the engines, from this run
+        run: |
+          tar -xf "$RUNNER_TEMP/engine-builds/mun-godot3.tar"
+          tar -xf "$RUNNER_TEMP/engine-builds/mun-godot.tar"
+          tar -xf "$RUNNER_TEMP/engine-builds/mun-godot-probe.tar"
       - name: The analysers, pinned by hash
         run: make dev-tools
       - name: make check-full

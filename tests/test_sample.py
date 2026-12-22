@@ -14,9 +14,11 @@ import json
 import shutil
 import subprocess  # nosec B404: runs mdk as a developer would
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
-from support import ROOT, SAMPLE, isolate_git, needs
+from support import HAS_MENU, ROOT, SAMPLE, isolate_git, needs, refused_for_its_menu
 
 from mdk import container
 from mdk.errors import MdkError
@@ -39,9 +41,9 @@ def environment_ready() -> str:
 
 @needs(environment_ready())
 class Sample(unittest.TestCase):
-    def session(self, script=None, *options, headless=True):
+    def session(self, script=None, *options, headless=True, project=SAMPLE):
         """One simulated session; returns (its record, the game's log)."""
-        command = [sys.executable, str(ROOT / "mdk"), "sim", "--project", str(SAMPLE), "--container", "--json",
+        command = [sys.executable, str(ROOT / "mdk"), "sim", "--project", str(project), "--container", "--json",
                    "--timeout", "120", *options]
         if headless:
             command += ["--env", "MUN_HELLO_HEADLESS=1"]
@@ -74,6 +76,31 @@ class Sample(unittest.TestCase):
         self.assertEqual(json.loads((SAVE / "save.json").read_text())["payload"], {"count": 4, "saves": 2})
         self.assertEqual(json.loads((SAVE / "save.json.prev").read_text())["payload"], {"count": 3, "saves": 1})
 
+    def test_it_is_told_which_option_of_its_menu_started_it(self):
+        # The sample's own file offers no option (its [menu.*] is commented out); a copy of it offers one, in the
+        # devkit's folder, which the environment reaches.
+        project = Path(tempfile.mkdtemp(prefix="menu-", dir=str(ROOT / ".local")))
+        self.addCleanup(shutil.rmtree, project, True)
+        shutil.copy(SAMPLE / "mun-project.toml", project)
+        (project / "build").mkdir()
+        shutil.copy(ENTRY, project / "build")
+        shutil.copytree(SAMPLE / "build" / "content", project / "build" / "content")
+        with (project / "mun-project.toml").open("a", encoding="utf-8") as settings:
+            settings.write('\n[menu.gallery]\nlabel = "Gallery"\nicon = "gallery"\n')
+        if not HAS_MENU:
+            # This MUN OS's consoles offer Play alone: the copy that declares an option runs no session,
+            # and the sample as it is, which declares none, is told it was started by Play.
+            refused_for_its_menu(self, project, "--container", "--env", "MUN_HELLO_HEADLESS=1",
+                                 "--env", "MUN_HELLO_SCRIPT=quit")
+            record, log = self.session("quit")
+            self.assertEqual(record["result"], "exited")
+            return self.assertIn("menu entry -\n", log)
+        for options, said in (((), "menu entry -\n"), (("--menu-entry", "gallery"), "menu entry gallery\n")):
+            with self.subTest(options=options):
+                record, log = self.session("quit", *options, project=project)
+                self.assertEqual(record["result"], "exited")
+                self.assertIn(said, log)
+
     def test_the_console_s_stop_ends_the_game_cleanly(self):
         # Stopped once its save is on the card: the game is then in its loop.
         record, log = self.session("up save wait idle:100000", "--stop-when", "saved")
@@ -82,6 +109,13 @@ class Sample(unittest.TestCase):
         self.assertFalse(record["stop"]["killed"])          # it ended by itself within the console's grace period
         self.assertIn("asked to stop", log)
         self.assertIn("exit 0", log)
+
+    def test_what_it_loads_while_it_runs_is_all_among_what_its_profile_promises(self):
+        record, _ = self.session("quit", "--libraries")
+        account = record["libraries"]
+        self.assertTrue(account["judged"])
+        self.assertIn("libSDL2-2.0.so.0", account["loaded"])
+        self.assertEqual(account["outside_profile"], [])
 
     def test_stop_after_asks_the_game_to_stop(self):
         # The option a person uses. At once: whether the game had installed
@@ -107,7 +141,7 @@ class Sample(unittest.TestCase):
         record, log = self.session("up up save wait quit", "--fail", "no_space")
         self.assertEqual(record["result"], "exited")
         self.assertEqual(record["saves"], [{"ok": False, "code": "no_space"}])
-        self.assertIn("save not confirmed: refused (no_space) No hay espacio en la Game Card", log)
+        self.assertIn("save not confirmed: refused (no_space) No hay espacio en la tarjeta", log)
         self.assertIn("saves confirmed 1", log)                  # the count of confirmed saves did not move
         self.assertEqual(hashlib.sha256((SAVE / "save.json").read_bytes()).hexdigest(), before)
 
@@ -131,6 +165,34 @@ class Sample(unittest.TestCase):
         self.assertEqual((record["result"], record["exit_code"]), ("failed", 3))
         record, _ = self.session("up crash")
         self.assertEqual((record["result"], record["signal"]), ("crashed", "SIGABRT"))
+
+    def test_it_has_no_display_server_to_lose_and_the_run_is_refused(self):
+        # Its profile gives it no display server: the loss cannot be tried, so no session is run for it.
+        command = [sys.executable, str(ROOT / "mdk"), "sim", "--project", str(SAMPLE), "--container", "--json",
+                   "--timeout", "120", "--env", "MUN_HELLO_HEADLESS=1", "--env", "MUN_HELLO_SCRIPT=up quit",
+                   "--lose-display"]
+        done = subprocess.run(  # nosec B603: this Python and this repository's mdk, no shell, with arguments the test wrote
+            command, capture_output=True, text=True, timeout=600)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("E-SIM-DISPLAY", done.stderr)
+        self.assertNotIn("hello-mun:", done.stderr)  # the game never ran
+        self.assertEqual(done.stdout, "")  # and there is no session record
+
+    def test_a_variable_of_the_session_s_own_is_refused_in_the_environment_too(self):
+        """The refusal is the simulator's, wherever it runs: the game does
+        not start, and the script, a variable of the game's, is not the
+        reason."""
+        for name in ("HOME", "MUN_CARD_ID", "MUN_SAVE_SOCKET"):
+            command = [sys.executable, str(ROOT / "mdk"), "sim", "--project", str(SAMPLE), "--container", "--json",
+                       "--timeout", "120", "--env", "MUN_HELLO_HEADLESS=1", "--env", "MUN_HELLO_SCRIPT=up quit",
+                       "--env", f"{name}=mine"]
+            done = subprocess.run(  # nosec B603: this Python and this repository's mdk, no shell, with arguments the test wrote
+                command, capture_output=True, text=True, timeout=600)
+            with self.subTest(name=name):
+                self.assertEqual((done.returncode, done.stdout), (1, ""), done.stderr)
+                self.assertIn("E-SIM-ENV", done.stderr)
+                self.assertNotIn("hello-mun:", done.stderr)
+                self.assertFalse((SAMPLE / "build" / "sim-card").exists())
 
     def test_a_damaged_save_is_reported_and_not_overwritten_unasked(self):
         SAVE.mkdir(parents=True)

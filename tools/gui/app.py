@@ -19,9 +19,12 @@ from . import __version__
 from .engines import (
     ACTION_COPY_SAMPLE,
     ACTION_GUIDE,
+    ACTION_MDK_NEW,
     LANES,
     copy_sample_project,
     detect_lane,
+    engine_build_script,
+    engine_is_built,
     get_lane,
     lane_from_combo,
     summary_rows,
@@ -34,7 +37,16 @@ from .runner import (
     parse_doctor,
     readiness_from_doctor,
 )
-from .play import install_and_play, read_project_name, sanitize_card_name
+from .play import (
+    console_image_ready,
+    get_release_url,
+    install_and_play,
+    mun_python_command,
+    qemu_help_url,
+    qemu_ready,
+    read_project_name,
+    sanitize_card_name,
+)
 from .state import load_gui_state, save_gui_state, windows_explorer_path
 from .theme import COLORS, FONTS, pick_font
 from .update import UpdateError, UpdateStatus, apply_update, check_for_updates, relaunch_and_exit
@@ -106,9 +118,9 @@ class MdkGui(tk.Tk):
         self._run_log: List[str] = []
         self._saved_state = saved
 
-        self.title("MUN Devkit")
-        self.geometry(saved.get("geometry") or "980x720")
-        self.minsize(860, 600)
+        self.title("mun-devkit-GUI (unofficial)")
+        self.geometry(saved.get("geometry") or "1040x900")
+        self.minsize(900, 700)
         self.configure(bg=COLORS["bg"])
         self._style()
         self._build()
@@ -208,8 +220,9 @@ class MdkGui(tk.Tk):
 
         header = ttk.Frame(outer)
         header.pack(fill="x", pady=(0, 8))
-        ttk.Label(header, text="MUN Devkit", style="Title.TLabel").pack(side="left")
-        ttk.Label(header, text=f"  v{__version__}", style="Dim.TLabel").pack(side="left", pady=(8, 0))
+        ttk.Label(header, text="mun-devkit-GUI", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text=f"  v{__version__}  ·  unofficial", style="Dim.TLabel").pack(
+            side="left", pady=(8, 0))
         ttk.Button(header, text="Update…", command=self._update_devkit).pack(
             side="right", padx=(8, 0))
         ttk.Label(header, textvariable=self.status, style="Dim.TLabel").pack(side="right", pady=(8, 0))
@@ -253,7 +266,10 @@ class MdkGui(tk.Tk):
         self.chk_mun_os = ttk.Label(checklist, text="MUN OS tools — checking…", style="Dim.TLabel")
         self.chk_docker = ttk.Label(checklist, text="Docker — checking…", style="Dim.TLabel")
         self.chk_env = ttk.Label(checklist, text="SDK environment — checking…", style="Dim.TLabel")
-        for label in (self.chk_python, self.chk_mun_os, self.chk_docker, self.chk_env):
+        self.chk_qemu = ttk.Label(checklist, text="QEMU — checking…", style="Dim.TLabel")
+        self.chk_image = ttk.Label(checklist, text="Console image — checking…", style="Dim.TLabel")
+        for label in (self.chk_python, self.chk_mun_os, self.chk_docker, self.chk_env,
+                      self.chk_qemu, self.chk_image):
             label.pack(anchor="w", pady=2)
 
         actions = ttk.Frame(self.setup_tab)
@@ -266,7 +282,9 @@ class MdkGui(tk.Tk):
                                      command=self._docker_help)
         self.btn_env = ttk.Button(actions, text="4. Build SDK environment",
                                   command=self._build_env)
-        for btn in (self.btn_check, self.btn_fetch, self.btn_docker, self.btn_env):
+        self.btn_image = ttk.Button(actions, text="5. Get console image",
+                                    command=self._get_console_image)
+        for btn in (self.btn_check, self.btn_fetch, self.btn_docker, self.btn_env, self.btn_image):
             btn.pack(side="left", padx=(0, 8))
 
         update_box = ttk.LabelFrame(self.setup_tab, text="Devkit updates", padding=10)
@@ -290,7 +308,8 @@ class MdkGui(tk.Tk):
         ttk.Label(
             self.setup_tab,
             text=("If the table already shows SDK environment as “not built”, Docker is working — "
-                  "press 4. Build SDK environment. If Docker still needs attention, press 3. Diagnose "
+                  "press 4. Build SDK environment. Play in MUN OS also needs QEMU and a fetched "
+                  "console image (button 5). If Docker still needs attention, press 3. Diagnose "
                   "Docker. Typical fix: Docker Desktop → Settings → Resources → WSL integration → "
                   "Ubuntu ON → Apply & Restart, then in PowerShell: wsl --shutdown, reopen this app."),
             style="Dim.TLabel",
@@ -377,8 +396,8 @@ class MdkGui(tk.Tk):
                    command=lambda: self._new_folder(into=self.new_parent)).pack(side="left")
         ttk.Label(
             new_box,
-            text=("Creates a new folder named after the project. Pick an engine first — "
-                  "Native and Godot samples scaffold; Unity / Unreal show the path until a lane ships."),
+            text=("Creates a new folder named after the project. Native and Godot use `mdk new`; "
+                  "Unity / Unreal show the path until a lane ships. Godot 3 needs its engine built once."),
             style="Dim.TLabel",
             wraplength=700,
         ).pack(anchor="w", pady=(8, 0))
@@ -387,7 +406,11 @@ class MdkGui(tk.Tk):
         ttk.Button(btns, text="Create project", style="Accent.TButton",
                    command=self._new_project).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="Open engine docs",
-                   command=self._open_engine_docs).pack(side="left")
+                   command=self._open_engine_docs).pack(side="left", padx=(0, 8))
+        self.btn_engine = ttk.Button(btns, text="Build engine once",
+                                     command=self._build_engine)
+        self.btn_engine.pack(side="left")
+        self._on_engine_chosen()
 
         flow = ttk.LabelFrame(self.project_tab, text="Build journey", padding=10)
         flow.pack(fill="x")
@@ -445,11 +468,6 @@ class MdkGui(tk.Tk):
     def _format_steps(lane) -> str:
         return "Next:\n" + "\n".join(f"  {i}. {step}" for i, step in enumerate(lane.next_steps, 1))
 
-    def _on_engine_chosen(self) -> None:
-        lane = lane_from_combo(self.engine_lane.get())
-        self.engine_blurb.configure(text=lane.blurb)
-        self.engine_steps.configure(text=self._format_steps(lane))
-
     def _open_engine_docs(self, lane_id: Optional[str] = None) -> None:
         lane = get_lane(lane_id) if lane_id else lane_from_combo(self.engine_lane.get())
         rel = lane.docs_rel or "docs/gui.md"
@@ -504,9 +522,10 @@ class MdkGui(tk.Tk):
         play_box.pack(fill="x", pady=(0, 12))
         ttk.Label(
             play_box,
-            text="Copies build/<name>.img into mun-os .local/gamecards/ and runs "
-                 "`mun play --card …` (same virtual console as PowerShell). "
-                 "Pack the card first, or use Pack then Play.",
+            text="Copies build/<name>.mun (or .img) into mun-os .local/gamecards/<name>.img and runs "
+                 "`mun play --card …`. Needs QEMU and a fetched console image (`mun get`). "
+                 "Pack the card first, or use Pack then Play. Official MUN OS has not tried the "
+                 "Windows QEMU window yet.",
             style="Dim.TLabel",
             wraplength=860,
         ).pack(anchor="w", pady=(0, 8))
@@ -551,14 +570,14 @@ class MdkGui(tk.Tk):
 
         self.sim_container = tk.BooleanVar(value=True)
         self.sim_fresh = tk.BooleanVar(value=False)
-        self.sim_headless = tk.BooleanVar(value=True)
+        self.sim_headless = tk.BooleanVar(value=False)
         opts = ttk.Frame(self.sim_tab)
         opts.pack(fill="x", pady=(0, 8))
         ttk.Checkbutton(opts, text="Run inside the SDK container (recommended on Windows)",
                         variable=self.sim_container).pack(anchor="w")
         ttk.Checkbutton(opts, text="Start with a fresh card (no previous save)",
                         variable=self.sim_fresh).pack(anchor="w")
-        ttk.Checkbutton(opts, text="Use the hello-mun headless demo script",
+        ttk.Checkbutton(opts, text="Use the hello-mun headless demo script (native sample only)",
                         variable=self.sim_headless).pack(anchor="w")
 
         self.sim_script = tk.StringVar(value="up up up save wait quit")
@@ -617,6 +636,16 @@ class MdkGui(tk.Tk):
         self._mark(self.chk_docker, "Docker", ready["docker"], docker_detail)
         self._mark(self.chk_env, "SDK environment", ready["sdk_env"],
                    "Built." if ready["sdk_env"] else "Press Build SDK environment after Docker works.")
+        qemu_ok = qemu_ready()
+        self._mark(self.chk_qemu, "QEMU", qemu_ok,
+                   "qemu-system-aarch64 found." if qemu_ok else
+                   f"Install QEMU 8.2 or later: {qemu_help_url()}")
+        image_ok = False
+        mun_os = Path(self.mun_os_dir.get().strip()) if getattr(self, "mun_os_dir", None) else Path()
+        if mun_os.is_dir():
+            image_ok = console_image_ready(mun_os)
+        self._mark(self.chk_image, "Console image", image_ok,
+                   "Fetched." if image_ok else "Press Get console image (mun get) before Play.")
 
         can_build = ready["can_build"] and ready["sdk_env"]
         state = "normal" if can_build else "disabled"
@@ -624,6 +653,7 @@ class MdkGui(tk.Tk):
             btn.configure(state=state)
         self.btn_env.configure(state="normal" if ready["docker"] and ready["mun_os"] else "disabled")
         self.btn_fetch.configure(state="normal" if ready["python"] else "disabled")
+        self.btn_image.configure(state="normal" if ready["python"] else "disabled")
 
         if can_build:
             self.project_gate.configure(
@@ -673,7 +703,7 @@ class MdkGui(tk.Tk):
                 "  2. Default ON, and Ubuntu (by name) ON\n"
                 "  3. Apply & Restart\n"
                 "  4. Close this app; in PowerShell: wsl --shutdown\n"
-                "  5. Reopen MUN Devkit and press 1. Check again\n"
+                "  5. Reopen mun-devkit-GUI and press 1. Check again\n"
                 "  6. Or run: scripts\\windows\\Fix-DockerInWsl.ps1\n"
             )
         return advice + "\n\n" + report
@@ -714,6 +744,68 @@ class MdkGui(tk.Tk):
     def _fetch_os(self) -> None:
         self._refresh_after = True
         self._run(["os", "fetch"])
+
+    def _sync_headless_default(self, lane_id: Optional[str]) -> None:
+        if not getattr(self, "sim_headless", None):
+            return
+        self.sim_headless.set(lane_id == "native")
+
+    def _on_engine_chosen(self) -> None:
+        lane = lane_from_combo(self.engine_lane.get())
+        self.engine_blurb.configure(text=lane.blurb)
+        self.engine_steps.configure(text=self._format_steps(lane))
+        script = engine_build_script(lane.id)
+        if getattr(self, "btn_engine", None):
+            if script:
+                built = engine_is_built(self.devkit, lane.id)
+                self.btn_engine.configure(
+                    state="normal",
+                    text="Engine ready" if built else "Build engine once")
+            else:
+                self.btn_engine.configure(state="disabled", text="Build engine once")
+
+    def _build_engine(self) -> None:
+        lane = lane_from_combo(self.engine_lane.get())
+        script_rel = engine_build_script(lane.id)
+        if not script_rel:
+            messagebox.showinfo("Engine", f"{lane.label} has no separate engine build.")
+            return
+        if not self._ready.get("sdk_env"):
+            messagebox.showinfo(
+                "Engine",
+                "Build the SDK environment first (Setup → Build SDK environment).")
+            self.notebook.select(self.setup_tab)
+            return
+        script = self.devkit / script_rel
+        if not script.is_file():
+            messagebox.showerror("Engine", f"Missing:\n{script}")
+            return
+        self._refresh_after = False
+        self._run_argv(["bash", str(script)], cwd=self.devkit)
+
+    def _get_console_image(self) -> None:
+        mun_os = Path(self.mun_os_dir.get().strip()) if getattr(self, "mun_os_dir", None) else Path()
+        if not (mun_os / "mun").is_file():
+            fetched = self.devkit / ".local" / "mun-os"
+            if (fetched / "mun").is_file():
+                if getattr(self, "mun_os_dir", None):
+                    self.mun_os_dir.set(str(fetched))
+                mun_os = fetched
+            else:
+                messagebox.showinfo(
+                    "Console image",
+                    "Fetch MUN OS tools first (Get MUN OS tools).\n\n"
+                    "That puts a checkout in .local/mun-os, which Play uses by default.")
+                self.notebook.select(self.setup_tab)
+                return
+        try:
+            command, cwd, how = mun_python_command(mun_os, ["get", get_release_url(self.devkit)])
+        except FileNotFoundError as exc:
+            messagebox.showerror("Console image", str(exc))
+            return
+        self._refresh_after = True
+        self._append_log(f"\n> {how}")
+        self._run_argv(command, cwd=cwd)
 
     def _build_env(self) -> None:
         if not self._ready.get("docker"):
@@ -789,7 +881,7 @@ class MdkGui(tk.Tk):
             messagebox.showerror(
                 "Update & restart",
                 f"Updated on disk, but could not restart automatically:\n{exc}\n\n"
-                "Close this window and open MUN Devkit again.")
+                "Close this window and open mun-devkit-GUI again.")
             self.status.set("Ready")
             return
         self.destroy()
@@ -838,6 +930,7 @@ class MdkGui(tk.Tk):
                     self._on_engine_chosen()
                 except (KeyError, tk.TclError):
                     pass
+            self._sync_headless_default(guessed)
             self._persist_state()
 
     def _browse_new_parent(self) -> None:
@@ -917,7 +1010,7 @@ class MdkGui(tk.Tk):
                 lane.label,
                 f"{lane.blurb}\n\n{steps}\n\n"
                 "No scaffold yet for this engine — open the Engines tab for the full map, "
-                "or choose Native / Godot 3.5 / Godot 4.7 / Bring your own binary to create a folder.")
+                "or choose Native / Godot 3 / Godot 4.7 / Bring your own binary to create a folder.")
             self.notebook.select(self.engines_tab)
             return
 
@@ -979,8 +1072,13 @@ class MdkGui(tk.Tk):
                 f"{self._format_steps(lane)}")
             return
 
-        # Native + Bring your own binary: mdk new scaffold.
+        # Native, Godot, Bring your own binary: mdk new.
+        if lane.action not in (ACTION_MDK_NEW, ACTION_COPY_SAMPLE):
+            messagebox.showerror("New project", f"No scaffold for {lane.label}.")
+            return
         args = ["new", name, "--directory", str(target), "--title", title]
+        if lane.mdk_engine:
+            args += ["--engine", lane.mdk_engine]
         if card_id:
             args += ["--id", card_id]
         self._pending_project_dir = str(target)
@@ -988,6 +1086,10 @@ class MdkGui(tk.Tk):
             self._append_log(
                 "\n> Bring your own binary: scaffolding the native sample as a card shell — "
                 "replace the entry with your arm64 ELF when ready.")
+        if lane.mdk_engine in ("godot3", "godot4") and not engine_is_built(self.devkit, lane.id):
+            self._append_log(
+                f"\n> {lane.label}: build the engine once before Build "
+                f"({engine_build_script(lane.id)}).")
         self._run(args)
 
     def _project_args(self) -> List[str]:
@@ -1026,6 +1128,9 @@ class MdkGui(tk.Tk):
         saved = (self._saved_state or {}).get("mun_os_dir")
         if saved and Path(saved).is_dir():
             return str(saved)
+        fetched = self.devkit / ".local" / "mun-os"
+        if (fetched / "mun").is_file():
+            return str(fetched)
         home = Path.home()
         for candidate in (
             home / "mun-os",
@@ -1043,7 +1148,7 @@ class MdkGui(tk.Tk):
                         return str(guess)
             except OSError:
                 pass
-        return str(home / "mun-os")
+        return str(fetched)
 
     def _browse_mun_os(self) -> None:
         initial = self.mun_os_dir.get() or str(Path.home())
@@ -1057,9 +1162,37 @@ class MdkGui(tk.Tk):
         mun_os = Path(self.mun_os_dir.get().strip())
         card = sanitize_card_name(self.play_card_name.get().strip() or read_project_name(project))
         self.play_card_name.set(card)
+        if not (mun_os / "mun").is_file():
+            messagebox.showerror(
+                "Play in MUN OS",
+                "No mun-os checkout at:\n"
+                f"{mun_os}\n\n"
+                "On Setup press Get MUN OS tools, then Get console image. "
+                "The default folder is .local/mun-os inside this repo.")
+            return
+        if not qemu_ready():
+            url = qemu_help_url()
+            messagebox.showerror(
+                "Play in MUN OS",
+                "QEMU (qemu-system-aarch64) was not found.\n\n"
+                "Install QEMU 8.2 or later, then try again.\n" + url)
+            if messagebox.askyesno("QEMU", "Open the QEMU download page?"):
+                open_url(url)
+            return
+        if not console_image_ready(mun_os):
+            if messagebox.askyesno(
+                    "Play in MUN OS",
+                    "No MUN OS image is installed in this checkout.\n\n"
+                    "Get the console image now (mun get)?"):
+                self._pending_play = True
+                self._get_console_image()
+            return
+        self.status.set("Starting console…")
+        self.update_idletasks()
         try:
             dest, how = install_and_play(project, mun_os, card)
-        except (OSError, ValueError, FileNotFoundError) as exc:
+        except (OSError, ValueError, FileNotFoundError, RuntimeError) as exc:
+            self.status.set("Needs attention")
             messagebox.showerror("Play in MUN OS", str(exc))
             return
         self._append_log(f"\n> installed card → {dest}")
@@ -1068,7 +1201,8 @@ class MdkGui(tk.Tk):
         messagebox.showinfo(
             "Play in MUN OS",
             f"Copied the card as {card}.img and started the console.\n\n{how}\n\n"
-            "The QEMU window is separate — this GUI stays usable.")
+            "The QEMU window is separate — this GUI stays usable. "
+            "If nothing opens, read the Play log under mun-os/.local/mun/gui-play.log.")
         # Detached process: do not leave the status stuck on "starting".
         self.status.set("Ready")
 
@@ -1087,6 +1221,13 @@ class MdkGui(tk.Tk):
         if self.sim_fresh.get():
             args.append("--fresh")
         if self.sim_headless.get():
+            guessed = detect_lane(Path(self.project_dir.get()))
+            if guessed not in (None, "native"):
+                messagebox.showinfo(
+                    "Simulate",
+                    "The hello-mun headless demo script is only for the native C sample. "
+                    "Uncheck it for Godot and other engines.")
+                return
             args += ["--env", "MUN_HELLO_HEADLESS=1",
                      "--env", f"MUN_HELLO_SCRIPT={self.sim_script.get().strip()}"]
         path = Path(self.project_dir.get())
@@ -1114,6 +1255,19 @@ class MdkGui(tk.Tk):
         self._append_log(f"\n> {shown}")
         self.status.set("Working...")
         self.runner.run(args, cwd=cwd)
+
+    def _run_argv(self, command: List[str], cwd: Optional[Path] = None) -> None:
+        if self.runner.busy:
+            messagebox.showinfo("Busy", "Wait for the current step to finish, or press Stop.")
+            return
+        self._capture_doctor = False
+        self._pending_doctor = False
+        self._last_args = list(command)
+        self._run_log = []
+        self._pending_project_dir = None
+        self._append_log(f"\n> {' '.join(command)}")
+        self.status.set("Working...")
+        self.runner.run_argv(command, cwd=cwd)
 
     def _cancel(self) -> None:
         self.runner.cancel()
@@ -1150,15 +1304,23 @@ class MdkGui(tk.Tk):
                     self.project_dir.set(pending_project)
                     self._pending_project_dir = None
                     self._persist_state()
+                    guessed = detect_lane(Path(pending_project))
+                    self._sync_headless_default(guessed)
+                    extra = ""
+                    if guessed in ("godot3", "godot4") and not engine_is_built(self.devkit, guessed):
+                        extra = "\n\nNext: press Build engine once, then Build."
+                    else:
+                        extra = "\n\nNext: press Build on this tab."
                     messagebox.showinfo(
                         "Project created",
-                        f"Created:\n{pending_project}\n\n"
-                        "Next: press Build on this tab.")
+                        f"Created:\n{pending_project}{extra}")
                 else:
                     self._persist_state()
                 if self._pending_play:
                     self._pending_play = False
                     self.after(100, self._play_in_mun_os)
+                elif getattr(self, "chk_image", None):
+                    self._apply_readiness(self._ready)
             elif was_doctor:
                 # doctor exits 1 when something is missing — expected during setup
                 self.status.set("Checked")
@@ -1182,6 +1344,13 @@ class MdkGui(tk.Tk):
         log_text = "\n".join(self._run_log) + "\n" + self.log.get("1.0", "end")
         if "E-ENV-DOCKER" in log_text or "No container runtime found" in log_text:
             self._docker_help()
+            return
+        if "E-PROFILE-BETA" in log_text:
+            messagebox.showinfo(
+                "Cannot pack yet",
+                "This project's runtime profile is still a beta (E-PROFILE-BETA).\n\n"
+                "Godot 4 games need a display server, and MUN OS does not have that "
+                "profile yet. You can still Build and Simulate.")
             return
         if "E-OS-TOOLS" in log_text or "No MUN OS checkout" in log_text:
             messagebox.showinfo(
@@ -1233,12 +1402,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         app = MdkGui()
     except tk.TclError as exc:
-        print("MUN Devkit could not open a window.", file=sys.stderr)
+        print("mun-devkit-GUI could not open a window.", file=sys.stderr)
         print(f"  {exc}", file=sys.stderr)
         print("On Windows 11, WSLg draws the GUI. Try in PowerShell:", file=sys.stderr)
         print("  wsl --update", file=sys.stderr)
         print("  wsl --shutdown", file=sys.stderr)
-        print("Then open MUN Devkit again.", file=sys.stderr)
+        print("Then open mun-devkit-GUI again.", file=sys.stderr)
         return 1
     app.mainloop()
     return 0

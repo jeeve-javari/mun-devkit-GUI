@@ -1,20 +1,22 @@
 ﻿# Copyright 2026 Iván Moreno Mendoza
 # SPDX-License-Identifier: Apache-2.0
 # Sets up WSL 2, installs GUI deps in Ubuntu when possible, and puts a
-# "MUN Devkit" shortcut on your Desktop so you can open the app by double-click.
+# "mun-devkit-GUI" shortcut on your Desktop so you can open the app by double-click.
+# This fork is unofficial: it is not a Play MUN product.
 # Run from the repo root in elevated PowerShell:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\windows\Install-MdkGui.ps1
 #
-# Saved as UTF-8 with BOM so Windows PowerShell 5.1 parses non-ASCII text.
+# Saved as ASCII so Windows PowerShell 5.1 parses it without a BOM.
 
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$Launcher = Join-Path $RepoRoot "MUN Devkit.bat"
+$Launcher = Join-Path $RepoRoot "mun-devkit-GUI.bat"
 
-Write-Host "MUN Devkit - Windows setup" -ForegroundColor Cyan
+Write-Host "mun-devkit-GUI - Windows setup (unofficial)" -ForegroundColor Cyan
 Write-Host "This installs a Desktop shortcut that opens the GUI app."
 Write-Host "Builds still use WSL 2 + Docker under the hood (linux/arm64)."
+Write-Host "Play in MUN OS also needs QEMU and a fetched console image."
 Write-Host ""
 
 $arch = (Get-CimInstance Win32_ComputerSystem).SystemType
@@ -51,13 +53,13 @@ try {
 
 # Desktop shortcut that double-clicks like a normal app.
 $Desktop = [Environment]::GetFolderPath("Desktop")
-$ShortcutPath = Join-Path $Desktop "MUN Devkit.lnk"
+$ShortcutPath = Join-Path $Desktop "mun-devkit-GUI.lnk"
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($ShortcutPath)
 $shortcut.TargetPath = $Launcher
 $shortcut.WorkingDirectory = $RepoRoot
 $shortcut.WindowStyle = 1
-$shortcut.Description = "Open the MUN Devkit GUI"
+$shortcut.Description = "Open unofficial mun-devkit-GUI"
 $shortcut.Save()
 Write-Host ""
 Write-Host "Created Desktop shortcut: $ShortcutPath" -ForegroundColor Green
@@ -65,6 +67,7 @@ Write-Host "Also double-clickable in the repo: $Launcher" -ForegroundColor Green
 Write-Host ""
 Write-Host "Still needed for building games (not just opening the window):"
 Write-Host "  - Docker Desktop for Windows, with WSL integration enabled for Ubuntu"
+Write-Host "  - QEMU, for Play in MUN OS"
 Write-Host ""
 Write-Host "Opening the GUI now..."
 Start-Process -FilePath $Launcher

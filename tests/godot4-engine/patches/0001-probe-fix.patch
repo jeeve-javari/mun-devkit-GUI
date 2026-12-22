@@ -1,0 +1,13 @@
+A header of the tests' own, added to the engine's sources: the tests'
+module reads it, which shows a game's fixes are applied before its modules
+are compiled. It changes nothing of the engine.
+
+--- /dev/null
++++ b/core/mun_probe_fix.h
+@@ -0,0 +1,6 @@
++#ifndef MUN_PROBE_FIX_H
++#define MUN_PROBE_FIX_H
++
++#define MUN_PROBE_FIX 4172
++
++#endif // MUN_PROBE_FIX_H

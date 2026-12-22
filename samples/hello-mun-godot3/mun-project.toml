@@ -1,23 +1,32 @@
 # Copyright 2026 Iván Moreno Mendoza
 # SPDX-License-Identifier: MIT-0
-# Godot 3.5 / FRT probe: entry is frt-boot; content holds game.pck + FRT.
+# MUN Hello for Godot 3: the devkit's Godot 3 sample. `mdk build`,
+# `mdk check`, `mdk pack` and `mdk sim` read this file.
 
 [project]
 name = "hello-mun-godot3"
 
 [card]
-id = "mun.hellogodot3"
+id = "mun.hellogodotthree"
 title = "MUN Hello (Godot 3)"
 version = "0.1.0"
 profile = "linux-arm64-gl-v0"
-size_mib = 64
 accent = "#E39A63"
 background = "#16202B"
 
 [build]
-# Builds frt-boot into build/, and requires you to drop game.pck + FRT into
-# build/content/ (see README in engines/godot3/BRING-YOUR-GAME.md).
 run = "make"
-entry = "build/frt-boot"
+# The entry is the MUN build of the engine, the same file for every game;
+# the game itself is the pack in the content.
+entry = "build/mun-godot3"
 content = "build/content"
-hardening = "report"
+# That engine is compiled with the devkit's options (engines/godot3/template):
+# a missing hardening property is an error.
+hardening = "required"
+
+# The game's own menu: options on its pre-screen besides Play, in this
+# order, each starting the game with MUN_MENU_ENTRY set to its ID (MUN OS's
+# docs/game-cards.md, "The game's menu"). Take the # off to offer one:
+# [menu.gallery]
+# label = "Gallery"
+# icon = "gallery"             # optional: achievements, gallery or settings

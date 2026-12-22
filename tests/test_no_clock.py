@@ -24,8 +24,10 @@ TIMED = {"--stop-after", "--save-delay"}
 TIMED_ARGUMENTS = {"stop_after", "save_delay"}
 # The tests of those two options themselves. Each gives its option a value
 # under which nothing depends on how long anything takes (stop at once; a
-# delay nobody waits for). A sleep is allowed nowhere.
-OF_THE_OPTION = {"test_a_card_s_delay_ends_with_the_session", "test_stop_after_asks_the_game_to_stop"}
+# delay nobody waits for; a delay refused before any session exists). A
+# sleep is allowed nowhere.
+OF_THE_OPTION = {"test_a_card_s_delay_ends_with_the_session", "test_stop_after_asks_the_game_to_stop",
+                 "test_a_card_s_delay_is_refused_for_directory_saves"}
 
 
 def clocked(tree: ast.AST):

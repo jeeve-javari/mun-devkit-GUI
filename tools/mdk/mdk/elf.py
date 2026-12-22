@@ -5,9 +5,10 @@
 libraries it asks for, and which glibc it needs. Pure Python; the file is
 untrusted input and every offset is checked against its size."""
 
+import re
 import struct
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 EM_NAMES = {3: "x86", 40: "arm", 62: "x86-64", 183: "aarch64", 243: "riscv"}
 ET_NAMES = {1: "relocatable", 2: "executable", 3: "position-independent executable or shared object", 4: "core"}
@@ -24,6 +25,17 @@ SHT_GNU_VERNEED = 0x6FFFFFFE
 GNU_PROPERTY_AARCH64_FEATURE_1_AND = 0xC0000000
 AARCH64_FEATURES = {1: "BTI", 2: "PAC"}
 READ_LIMIT = 256 * 1024 * 1024
+# What the names read from the file's tables (needed libraries, run paths,
+# imported symbols, required versions) may add up to. A real program's come
+# to kilobytes; the bound keeps a hostile file from making mdk hold far more
+# than the file itself: a symbol table of 24-byte entries that all name one
+# long string would otherwise grow some hundred times larger in memory. Each
+# name counts its bytes and a fixed share for its own entry, so a great many
+# short names are bounded too.
+NAMES_LIMIT = 16 * 1024 * 1024
+NAME_SHARE = 64
+# A glibc symbol version, as the GNU toolchain writes it: GLIBC_2.17.
+GLIBC_VERSION = re.compile(r"GLIBC_([0-9]+(?:\.[0-9]+)*)", re.ASCII)
 
 
 class NotElf(ValueError):
@@ -68,6 +80,25 @@ def _aarch64_features(data: bytes, offset: int, size: int, order: str) -> List[s
     return found
 
 
+class _Names:
+    """The names a file's tables point to: each string read once, however
+    many entries name it, and all of them together within NAMES_LIMIT."""
+
+    def __init__(self, data: bytes):
+        self.data = data
+        self.read: Dict[int, str] = {}
+        self.room = NAMES_LIMIT
+
+    def at(self, offset: int) -> str:
+        if offset not in self.read:
+            text = _cstring(self.data, offset)
+            self.room -= len(text) + NAME_SHARE
+            if self.room < 0:
+                raise NotElf(f"the names in its tables add up to more than {NAMES_LIMIT // (1024 * 1024)} MiB")
+            self.read[offset] = text
+        return self.read[offset]
+
+
 def read(path: Path) -> Dict[str, Any]:
     """Describe the ELF file at `path`:
     class (32/64), endianness, machine, type, interpreter, needed libraries,
@@ -91,6 +122,7 @@ def read(path: Path) -> Dict[str, Any]:
     info.update({"interpreter": None, "needed": [], "runpath": [], "glibc_versions": [], "glibc": None,
                  "static": True, "pie": False, "relro": False, "bind_now": False, "nx_stack": None,
                  "imports": [], "branch_protection": []})
+    name_at = _Names(data).at
     if info["bits"] != 64 or len(data) < 64:
         return info                      # enough to say what it is; not a MUN program anyway
     phoff, shoff = struct.unpack_from(order + "QQ", data, 32)
@@ -126,24 +158,32 @@ def read(path: Path) -> Dict[str, Any]:
         offset, filesz = dynamic
         if offset + filesz > len(data):
             raise NotElf("the dynamic section lies outside the file")
-        entries = [struct.unpack_from(order + "qQ", data, offset + i * 16) for i in range(filesz // 16)]
-        flags = next((value for tag, value in entries if tag == DT_FLAGS), 0)
-        flags_1 = next((value for tag, value in entries if tag == DT_FLAGS_1), 0)
+        def entries() -> Iterator[Tuple[int, int]]:
+            # Read as they are walked, up to DT_NULL, which ends the array:
+            # a list of every entry would be several times the section's size.
+            for index in range(filesz // 16):
+                tag, value = struct.unpack_from(order + "qQ", data, offset + index * 16)
+                if tag == DT_NULL:
+                    return
+                yield tag, value
+
+        flags = next((value for tag, value in entries() if tag == DT_FLAGS), 0)
+        flags_1 = next((value for tag, value in entries() if tag == DT_FLAGS_1), 0)
         info["bind_now"] = bool(flags & DF_BIND_NOW or flags_1 & DF_1_NOW
-                                or any(tag == DT_BIND_NOW for tag, _ in entries))
+                                or any(tag == DT_BIND_NOW for tag, _ in entries()))
         info["pie"] = etype == 3 and bool(flags_1 & DF_1_PIE or info["interpreter"])
-        table = next((value for tag, value in entries if tag == DT_STRTAB), None)
+        table = next((value for tag, value in entries() if tag == DT_STRTAB), None)
         if table is not None:
             strings = file_offset(table)
-            for tag, value in entries:
-                if tag == DT_NULL:
-                    break
+            for tag, value in entries():
                 if tag == DT_NEEDED:
-                    info["needed"].append(_cstring(data, strings + value))
+                    info["needed"].append(name_at(strings + value))
                 elif tag in (DT_RPATH, DT_RUNPATH):
-                    info["runpath"] += [part for part in _cstring(data, strings + value).split(":") if part]
+                    info["runpath"] += [part for part in name_at(strings + value).split(":") if part]
     # Symbol versions required: the .gnu.version_r section, when the section
     # headers are present (a stripped executable keeps them).
+    imports: Set[str] = set()
+    versions_named: Set[str] = set()
     for index in range(shnum):
         at = shoff + index * shentsize
         if shentsize < 64 or at + 64 > len(data):
@@ -156,7 +196,7 @@ def read(path: Path) -> Dict[str, Any]:
                 for position in range(offset, offset + ssize - 23, 24):
                     name, _info, _other, section = struct.unpack_from(order + "IBBH", data, position)
                     if section == 0 and name:                # undefined here: taken from a library
-                        info["imports"].append(_cstring(data, names + name))
+                        imports.add(name_at(names + name))
             continue
         if stype != SHT_GNU_VERNEED:
             continue
@@ -174,7 +214,7 @@ def read(path: Path) -> Dict[str, Any]:
                 if aux_at + 16 > len(data):
                     break
                 _hash, _flags2, _other, name, aux_next = struct.unpack_from(order + "IHHII", data, aux_at)
-                info["glibc_versions"].append(_cstring(data, strings + name))
+                versions_named.add(name_at(strings + name))
                 if not aux_next:
                     break
                 aux_at += aux_next
@@ -182,10 +222,11 @@ def read(path: Path) -> Dict[str, Any]:
                 break
             position += following
         _ = ssize
-    versions = sorted({tuple(int(part) for part in name[6:].split("."))
-                       for name in info["glibc_versions"]
-                       if name.startswith("GLIBC_") and name[6:].replace(".", "").isdigit()})
-    info["imports"] = sorted(set(info["imports"]))
-    info["glibc_versions"] = sorted(set(info["glibc_versions"]))
+    # Any other name a version may have (GLIBC_PRIVATE, or one a hostile file
+    # makes up, such as GLIBC_2..5) says nothing of which glibc is needed.
+    matched = (GLIBC_VERSION.fullmatch(name) for name in versions_named)
+    versions = sorted({tuple(int(part) for part in found.group(1).split(".")) for found in matched if found})
+    info["imports"] = sorted(imports)
+    info["glibc_versions"] = sorted(versions_named)
     info["glibc"] = ".".join(map(str, versions[-1])) if versions else None
     return info

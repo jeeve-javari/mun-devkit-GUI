@@ -10,7 +10,7 @@ Attribution) grants any right to them. These are their terms:
   on MUN or on MUN OS, is fine.
 - A game, a tool or another product may not use the MUN or Play MUN names
   or logos to present itself as official, as endorsed by Play MUN, or as an
-  official MUN Disk edition. Those come from an agreement with Play MUN,
+  official MUN release. Those come from an agreement with Play MUN,
   not from these licences.
 - A modified version or a fork of MUN Devkit distributed to others takes
   its own name, and does not present itself as MUN Devkit or as Play MUN's.
