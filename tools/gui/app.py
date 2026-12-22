@@ -206,6 +206,18 @@ class MdkGui(tk.Tk):
         style.map("TButton", background=[("active", COLORS["border"]), ("disabled", COLORS["bg_sunken"])])
         style.configure("TEntry", fieldbackground=COLORS["bg_sunken"], foreground=COLORS["text"],
                         insertcolor=COLORS["text"])
+        style.configure("TCombobox", fieldbackground=COLORS["bg_sunken"], background=COLORS["bg_raised"],
+                        foreground=COLORS["text"], arrowcolor=COLORS["text"],
+                        insertcolor=COLORS["text"])
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", COLORS["bg_sunken"]), ("disabled", COLORS["bg_sunken"])],
+                  foreground=[("readonly", COLORS["text"]), ("disabled", COLORS["text_dim"])],
+                  selectbackground=[("readonly", COLORS["border"])],
+                  selectforeground=[("readonly", COLORS["text"])])
+        self.option_add("*TCombobox*Listbox.background", COLORS["bg_sunken"])
+        self.option_add("*TCombobox*Listbox.foreground", COLORS["text"])
+        self.option_add("*TCombobox*Listbox.selectBackground", COLORS["border"])
+        self.option_add("*TCombobox*Listbox.selectForeground", COLORS["text"])
         style.configure("TLabelframe", background=COLORS["bg"], foreground=COLORS["text_dim"])
         style.configure("TLabelframe.Label", background=COLORS["bg"], foreground=COLORS["text_dim"], font=small)
         style.configure("Treeview", background=COLORS["bg_sunken"], foreground=COLORS["text"],
@@ -232,23 +244,82 @@ class MdkGui(tk.Tk):
         ttk.Label(banner, textvariable=self.next_step, style="Banner.TLabel",
                   wraplength=900, padding=(12, 10)).pack(fill="x")
 
+        # Pack the log first at the bottom so a short window cannot hide it.
+        self._build_log(outer)
+
         self.notebook = ttk.Notebook(outer)
         self.notebook.pack(fill="both", expand=True)
+        self._tab_pages: Dict[int, ttk.Frame] = {}
+        self._tab_canvases: List[tk.Canvas] = []
 
-        self.setup_tab = ttk.Frame(self.notebook, padding=12)
-        self.project_tab = ttk.Frame(self.notebook, padding=12)
-        self.engines_tab = ttk.Frame(self.notebook, padding=12)
-        self.sim_tab = ttk.Frame(self.notebook, padding=12)
-        self.notebook.add(self.setup_tab, text="  1. Setup  ")
-        self.notebook.add(self.project_tab, text="  2. Project  ")
-        self.notebook.add(self.engines_tab, text="  Engines  ")
-        self.notebook.add(self.sim_tab, text="  3. Simulate  ")
+        self.setup_tab = self._scroll_tab("  1. Setup  ")
+        self.project_tab = self._scroll_tab("  2. Project  ")
+        self.engines_tab = self._scroll_tab("  Engines  ")
+        self.sim_tab = self._scroll_tab("  3. Simulate  ")
 
         self._build_setup()
         self._build_project()
         self._build_engines()
         self._build_sim()
-        self._build_log(outer)
+        self.bind_all("<MouseWheel>", self._scroll_hovered_tab, add="+")
+        self.bind_all("<Button-4>", self._scroll_hovered_tab, add="+")
+        self.bind_all("<Button-5>", self._scroll_hovered_tab, add="+")
+
+    def _scroll_tab(self, title: str) -> ttk.Frame:
+        """Notebook page whose contents scroll when the window is short."""
+        shell = ttk.Frame(self.notebook)
+        self.notebook.add(shell, text=title)
+        canvas = tk.Canvas(shell, bg=COLORS["bg"], highlightthickness=0, bd=0)
+        bar = ttk.Scrollbar(shell, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas, padding=12)
+        window = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def sync_scroll(_event=None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def sync_width(event) -> None:
+            canvas.itemconfigure(window, width=max(event.width, 1))
+
+        inner.bind("<Configure>", sync_scroll)
+        canvas.bind("<Configure>", sync_width)
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        self._tab_pages[id(inner)] = shell
+        self._tab_canvases.append(canvas)
+        return inner
+
+    def _show_tab(self, tab: ttk.Frame) -> None:
+        """Select a notebook page. Tab contents live inside a scroll canvas."""
+        self.notebook.select(self._tab_pages[id(tab)])
+
+    def _scroll_hovered_tab(self, event) -> Optional[str]:
+        """Scroll the tab under the pointer. Leave the log and lists to themselves."""
+        widget = self.winfo_containing(event.x_root, event.y_root)
+        if widget is None:
+            return None
+        try:
+            kind = widget.winfo_class()
+        except tk.TclError:
+            return None
+        # Tree rows have a fixed height, so the tab still has to scroll.
+        # The log and an open combobox list keep the wheel for themselves.
+        if kind in ("Text", "Listbox"):
+            return None
+        canvas = None
+        current = widget
+        while current is not None:
+            if current in self._tab_canvases:
+                canvas = current
+                break
+            current = getattr(current, "master", None)
+        if canvas is None:
+            return None
+        if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0:
+            canvas.yview_scroll(-1, "units")
+        elif getattr(event, "num", None) == 5 or getattr(event, "delta", 0) < 0:
+            canvas.yview_scroll(1, "units")
+        return "break"
 
     def _build_setup(self) -> None:
         ttk.Label(
@@ -324,7 +395,7 @@ class MdkGui(tk.Tk):
         self.doctor_tree.column("state", width=90, stretch=False)
         self.doctor_tree.column("name", width=140, stretch=False)
         self.doctor_tree.column("detail", width=560)
-        self.doctor_tree.pack(fill="both", expand=True)
+        self.doctor_tree.pack(fill="x")
 
     def _build_project(self) -> None:
         self.project_gate = ttk.Label(
@@ -357,6 +428,18 @@ class MdkGui(tk.Tk):
         )
         self.engine_combo.pack(fill="x", pady=(2, 0))
         self.engine_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_engine_chosen())
+
+        # Keep Create / engine buttons above the lane notes so Godot 3's longer
+        # steps cannot push them off a short window.
+        btns = ttk.Frame(new_box)
+        btns.pack(anchor="w", pady=(10, 8))
+        ttk.Button(btns, text="Create project", style="Accent.TButton",
+                   command=self._new_project).pack(side="left", padx=(0, 8))
+        ttk.Button(btns, text="Open engine docs",
+                   command=self._open_engine_docs).pack(side="left", padx=(0, 8))
+        self.btn_engine = ttk.Button(btns, text="Build engine once",
+                                     command=self._build_engine)
+        self.btn_engine.pack(side="left")
 
         self.engine_blurb = ttk.Label(
             new_box, text=get_lane("native").blurb, style="Dim.TLabel", wraplength=700)
@@ -401,15 +484,6 @@ class MdkGui(tk.Tk):
             style="Dim.TLabel",
             wraplength=700,
         ).pack(anchor="w", pady=(8, 0))
-        btns = ttk.Frame(new_box)
-        btns.pack(anchor="w", pady=(10, 0))
-        ttk.Button(btns, text="Create project", style="Accent.TButton",
-                   command=self._new_project).pack(side="left", padx=(0, 8))
-        ttk.Button(btns, text="Open engine docs",
-                   command=self._open_engine_docs).pack(side="left", padx=(0, 8))
-        self.btn_engine = ttk.Button(btns, text="Build engine once",
-                                     command=self._build_engine)
-        self.btn_engine.pack(side="left")
         self._on_engine_chosen()
 
         flow = ttk.LabelFrame(self.project_tab, text="Build journey", padding=10)
@@ -440,21 +514,8 @@ class MdkGui(tk.Tk):
             wraplength=860,
         ).pack(anchor="w", pady=(0, 10))
 
-        cols = ("engine", "status", "blurb")
-        tree = ttk.Treeview(self.engines_tab, columns=cols, show="headings", height=8)
-        tree.heading("engine", text="Engine")
-        tree.heading("status", text="Status")
-        tree.heading("blurb", text="What you get")
-        tree.column("engine", width=160, stretch=False)
-        tree.column("status", width=120, stretch=False)
-        tree.column("blurb", width=560)
-        for row in summary_rows():
-            tree.insert("", "end", iid=row["id"], values=(row["engine"], row["status"], row["blurb"]))
-        tree.pack(fill="both", expand=True, pady=(0, 10))
-        self.engines_tree = tree
-
         actions = ttk.Frame(self.engines_tab)
-        actions.pack(fill="x")
+        actions.pack(fill="x", pady=(0, 10))
         ttk.Button(
             actions, text="Use selected on Project tab", style="Accent.TButton",
             command=self._engines_use_selected,
@@ -463,6 +524,24 @@ class MdkGui(tk.Tk):
             actions, text="Open docs for selected",
             command=self._engines_open_docs,
         ).pack(side="left")
+
+        cols = ("engine", "status", "blurb")
+        tree = ttk.Treeview(self.engines_tab, columns=cols, show="headings", height=8)
+        tree.heading("engine", text="Engine")
+        tree.heading("status", text="Status")
+        tree.heading("blurb", text="What you get")
+        tree.column("engine", width=160, stretch=False)
+        tree.column("status", width=120, stretch=False)
+        tree.column("blurb", width=640, stretch=True)
+        for row in summary_rows():
+            tree.insert("", "end", iid=row["id"], values=(row["engine"], row["status"], row["blurb"]))
+        tree.pack(fill="x", pady=(0, 10))
+        tree.bind("<<TreeviewSelect>>", lambda _e: self._engines_show_blurb())
+        self.engines_tree = tree
+        self.engines_detail = ttk.Label(
+            self.engines_tab, text="Select a row to read the full lane notes.",
+            style="Dim.TLabel", wraplength=860)
+        self.engines_detail.pack(anchor="w", pady=(0, 10))
 
     @staticmethod
     def _format_steps(lane) -> str:
@@ -479,6 +558,13 @@ class MdkGui(tk.Tk):
             return
         self._reveal_path(path)
 
+    def _engines_show_blurb(self) -> None:
+        sel = self.engines_tree.selection()
+        if not sel:
+            return
+        lane = get_lane(sel[0])
+        self.engines_detail.configure(text=f"{lane.label}: {lane.blurb}")
+
     def _engines_use_selected(self) -> None:
         sel = self.engines_tree.selection()
         if not sel:
@@ -487,7 +573,7 @@ class MdkGui(tk.Tk):
         lane = get_lane(sel[0])
         self.engine_lane.set(lane.combo_label)
         self._on_engine_chosen()
-        self.notebook.select(self.project_tab)
+        self._show_tab(self.project_tab)
 
     def _engines_open_docs(self) -> None:
         sel = self.engines_tree.selection()
@@ -591,14 +677,13 @@ class MdkGui(tk.Tk):
         self.btn_sim.pack(anchor="w")
 
     def _build_log(self, parent: ttk.Frame) -> None:
+        wrap = tk.Frame(parent, bg=COLORS["border"], bd=0, highlightthickness=0)
+        wrap.pack(side="bottom", fill="x")
         bar = ttk.Frame(parent)
-        bar.pack(fill="x", pady=(12, 4))
+        bar.pack(side="bottom", fill="x", pady=(12, 4))
         ttk.Label(bar, text="Details (log)", style="Dim.TLabel").pack(side="left")
         ttk.Button(bar, text="Stop", command=self._cancel).pack(side="right", padx=(8, 0))
         ttk.Button(bar, text="Clear", command=self._clear_log).pack(side="right")
-
-        wrap = tk.Frame(parent, bg=COLORS["border"], bd=0, highlightthickness=0)
-        wrap.pack(fill="both", expand=True)
         inner = tk.Frame(wrap, bg=COLORS["bg_sunken"])
         inner.pack(fill="both", expand=True, padx=1, pady=1)
         self.log = tk.Text(
@@ -774,7 +859,7 @@ class MdkGui(tk.Tk):
             messagebox.showinfo(
                 "Engine",
                 "Build the SDK environment first (Setup → Build SDK environment).")
-            self.notebook.select(self.setup_tab)
+            self._show_tab(self.setup_tab)
             return
         script = self.devkit / script_rel
         if not script.is_file():
@@ -796,7 +881,7 @@ class MdkGui(tk.Tk):
                     "Console image",
                     "Fetch MUN OS tools first (Get MUN OS tools).\n\n"
                     "That puts a checkout in .local/mun-os, which Play uses by default.")
-                self.notebook.select(self.setup_tab)
+                self._show_tab(self.setup_tab)
                 return
         try:
             command, cwd, how = mun_python_command(mun_os, ["get", get_release_url(self.devkit)])
@@ -1011,7 +1096,7 @@ class MdkGui(tk.Tk):
                 f"{lane.blurb}\n\n{steps}\n\n"
                 "No scaffold yet for this engine — open the Engines tab for the full map, "
                 "or choose Native / Godot 3 / Godot 4.7 / Bring your own binary to create a folder.")
-            self.notebook.select(self.engines_tab)
+            self._show_tab(self.engines_tab)
             return
 
         name = self.new_name.get().strip()
@@ -1105,7 +1190,7 @@ class MdkGui(tk.Tk):
                 "Finish Setup",
                 "Build needs the SDK environment.\n\nGo to the Setup tab and press "
                 "Build SDK environment, then try again.")
-            self.notebook.select(self.setup_tab)
+            self._show_tab(self.setup_tab)
         return False
 
     def _run_project(self, verb: List[str]) -> None:
@@ -1357,7 +1442,7 @@ class MdkGui(tk.Tk):
                 "MUN OS tools",
                 "The MUN OS tools are not on this computer yet.\n\n"
                 "On the Setup tab, press Get MUN OS tools, then try again.")
-            self.notebook.select(self.setup_tab)
+            self._show_tab(self.setup_tab)
             return
         if result.returncode not in (0, 2):
             detail_lines = [line for line in self._run_log if line.strip()]
