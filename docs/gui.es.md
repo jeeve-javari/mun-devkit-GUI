@@ -26,7 +26,9 @@ pistas de Godot y los ejemplos.
 
 En un ordenador que nunca ha compilado un juego de MUN:
 
-1. Obtén este repositorio (clona, o descomprime un paquete de este árbol).
+1. Obtén este repositorio: clónalo, o descarga
+   [v0.3.0](https://github.com/jeeve-javari/mun-devkit-GUI/releases/tag/v0.3.0)
+   y descomprime `mun-devkit-gui-v0.3.0.zip`.
 2. Abre la ventana (arriba, o el lanzador de Windows más abajo).
 3. **Setup**: comprobar, obtener las herramientas de MUN OS, diagnosticar
    Docker, construir el entorno del SDK, luego **Get console image**.
@@ -120,12 +122,14 @@ o que WSLg necesite `wsl --update`.
 
 ## Descarga
 
-Hasta que este fork publique una Release de GitHub, clona el repositorio.
-Una etiqueta `v*` posterior puede adjuntar un zip de este árbol (código +
-puntos de entrada de la GUI + ayudas de Windows). Descomprime, ejecuta el
-script de Windows o `./mdk-gui` en macOS / Linux, y completa Setup una vez.
-Compilar sigue necesitando Docker (y en Windows, WSL). Jugar sigue
-necesitando QEMU y `mun get`.
+El paquete actual es
+[v0.3.0](https://github.com/jeeve-javari/mun-devkit-GUI/releases/tag/v0.3.0):
+[`mun-devkit-gui-v0.3.0.zip`](https://github.com/jeeve-javari/mun-devkit-GUI/releases/download/v0.3.0/mun-devkit-gui-v0.3.0.zip).
+Descomprime, ejecuta el script de Windows o `./mdk-gui` en macOS / Linux, y
+completa Setup una vez. Un zip no tiene `.git`, así que **Update & restart**
+necesita un clon. Compilar sigue necesitando Docker (y en Windows, WSL).
+Jugar sigue necesitando QEMU y `mun get`. Las etiquetas `v*` posteriores
+adjuntan el mismo tipo de zip.
 
 Activa **Issues** en los ajustes de GitHub de este fork si quieres informes
 aquí. Los fallos del SDK oficial van a Play-MUN/mun-devkit.

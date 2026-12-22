@@ -25,7 +25,9 @@ samples.
 
 On a computer that has never built a MUN game:
 
-1. Get this repository (clone, or unzip a package of this tree).
+1. Get this repository: clone it, or download
+   [v0.3.0](https://github.com/jeeve-javari/mun-devkit-GUI/releases/tag/v0.3.0)
+   and unzip `mun-devkit-gui-v0.3.0.zip`.
 2. Open the window (above, or the Windows launcher below).
 3. **Setup**: Check, Get MUN OS tools, Diagnose Docker, Build SDK
    environment, then **Get console image**. Install QEMU 8.2 or later if
@@ -117,11 +119,13 @@ log is also written to `%TEMP%\mun-devkit-launch.log`. Most often Tk is missing
 
 ## Download
 
-Until a GitHub Release is published on this fork, clone the repository.
-A later `v*` tag can attach a zip of this tree (source + GUI entry points +
-Windows helpers). Unzip, run the Windows script or `./mdk-gui` on macOS /
-Linux, and complete Setup once. Building still needs Docker (and on Windows,
-WSL). Playing still needs QEMU and `mun get`.
+The current package is
+[v0.3.0](https://github.com/jeeve-javari/mun-devkit-GUI/releases/tag/v0.3.0):
+[`mun-devkit-gui-v0.3.0.zip`](https://github.com/jeeve-javari/mun-devkit-GUI/releases/download/v0.3.0/mun-devkit-gui-v0.3.0.zip).
+Unzip, run the Windows script or `./mdk-gui` on macOS / Linux, and complete
+Setup once. A zip has no `.git`, so **Update & restart** needs a clone.
+Building still needs Docker (and on Windows, WSL). Playing still needs QEMU
+and `mun get`. Later `v*` tags attach the same kind of zip.
 
 Turn on **Issues** in this fork's GitHub settings if you want bug reports
 here. Official SDK bugs belong on Play-MUN/mun-devkit.

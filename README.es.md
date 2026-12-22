@@ -106,7 +106,9 @@ motor de contenedores, y dice qué hacer con lo que falte.
 
 ### Interfaz no oficial
 
-¿Prefieres botones a la terminal? Abre la ventana de este fork:
+¿Prefieres botones a la terminal? Descarga
+[v0.3.0](https://github.com/jeeve-javari/mun-devkit-GUI/releases/tag/v0.3.0)
+o clona este repositorio, y abre la ventana de este fork:
 
 ```sh
 ./mdk-gui
