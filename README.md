@@ -100,7 +100,9 @@ runtime, and says what to do about a missing one.
 
 ### Unofficial GUI
 
-Prefer buttons to the shell? Open this fork's window:
+Prefer buttons to the shell? Download
+[v0.3.0](https://github.com/jeeve-javari/mun-devkit-GUI/releases/tag/v0.3.0)
+or clone this repository, then open this fork's window:
 
 ```sh
 ./mdk-gui
